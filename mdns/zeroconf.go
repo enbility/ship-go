@@ -10,7 +10,7 @@ import (
 
 	"github.com/enbility/ship-go/api"
 	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/zeroconf/v2"
+	"github.com/enbility/zeroconf/v3"
 )
 
 // ZeroconfServerInterface abstracts zeroconf.Server for testing
