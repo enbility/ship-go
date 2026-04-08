@@ -16,7 +16,6 @@ import (
 // ZeroconfServerInterface abstracts zeroconf.Server for testing
 type ZeroconfServerInterface interface {
 	Shutdown()
-	TTL(uint32)
 }
 
 // ZeroconfFactoryInterface abstracts zeroconf.Register for testing
