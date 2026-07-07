@@ -21,6 +21,7 @@ type ZeroconfServerInterface interface {
 // ZeroconfFactoryInterface abstracts zeroconf.Register for testing
 type ZeroconfFactoryInterface interface {
 	Register(serviceName, serviceType, domain string, port int, txt []string, ifaces []net.Interface) (ZeroconfServerInterface, error)
+	Browse(ctx context.Context, service, domain string, entries, removed chan<- *zeroconf.ServiceEntry, opts ...zeroconf.ClientOption) error
 }
 
 // DefaultZeroconfFactory implements ZeroconfFactoryInterface using real zeroconf
@@ -28,6 +29,10 @@ type DefaultZeroconfFactory struct{}
 
 func (f *DefaultZeroconfFactory) Register(serviceName, serviceType, domain string, port int, txt []string, ifaces []net.Interface) (ZeroconfServerInterface, error) {
 	return zeroconf.Register(serviceName, serviceType, domain, port, txt, ifaces, zeroconf.TTL(120))
+}
+
+func (f *DefaultZeroconfFactory) Browse(ctx context.Context, service, domain string, entries, removed chan<- *zeroconf.ServiceEntry, opts ...zeroconf.ClientOption) error {
+	return zeroconf.Browse(ctx, service, domain, entries, removed, opts...)
 }
 
 type ZeroconfProvider struct {
@@ -240,13 +245,13 @@ func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.Mdns
 	// Get a thread-safe copy of interfaces
 	ifaces := z.getIfaces()
 	go func() {
-		_ = zeroconf.Browse(myCtx, shipZeroConfServiceType, shipZeroConfDomain, zcEntries, zcRemoved, zeroconf.SelectIfaces(ifaces))
+		_ = z.serverFactory.Browse(myCtx, shipZeroConfServiceType, shipZeroConfDomain, zcEntries, zcRemoved, zeroconf.SelectIfaces(ifaces))
 	}()
 
 	// Also browse for _shippairing._tcp services
 	if pairingMode == api.PairingModeListener || pairingMode == api.PairingModeBoth {
 		go func() {
-			_ = zeroconf.Browse(myCtx, shipPairingZeroConfServiceType, shipZeroConfDomain, zcPairingEntries, zcPairingRemoved, zeroconf.SelectIfaces(ifaces))
+			_ = z.serverFactory.Browse(myCtx, shipPairingZeroConfServiceType, shipZeroConfDomain, zcPairingEntries, zcPairingRemoved, zeroconf.SelectIfaces(ifaces))
 		}()
 	}
 

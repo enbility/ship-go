@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"context"
 
 	"github.com/enbility/zeroconf/v3"
 	zapi "github.com/enbility/zeroconf/v3/api"
@@ -382,6 +383,12 @@ type MockZeroconfFactory struct {
 func (f *MockZeroconfFactory) Register(serviceName, serviceType, domain string, port int, txt []string, ifaces []net.Interface) (ZeroconfServerInterface, error) {
 	opts := []zeroconf.ServerOption{zeroconf.TTL(120), zeroconf.WithServerConnFactory(f.connFactory), zeroconf.WithServerInterfaceProvider(f.interfaceProvider)}
 	return zeroconf.Register(serviceName, shipZeroConfServiceType, shipZeroConfDomain, port, txt, ifaces, opts...)
+}
+
+func (f *MockZeroconfFactory) Browse(ctx context.Context, service, domain string, entries, removed chan<- *zeroconf.ServiceEntry, opts ...zeroconf.ClientOption) error {
+	additionalOpts := []zeroconf.ClientOption{zeroconf.WithClientConnFactory(f.connFactory), zeroconf.WithClientInterfaceProvider(f.interfaceProvider)}
+	opts = append(opts, additionalOpts...)
+	return zeroconf.Browse(ctx, service, domain, entries, removed, opts...)
 }
 
 func TestZeroconf_WithMockConnections(t *testing.T) {
