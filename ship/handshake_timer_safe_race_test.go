@@ -119,11 +119,15 @@ func TestHandshakeTimerSafeRace(t *testing.T) {
 	})
 
 	t.Run("timer_internal_race_check", func(t *testing.T) {
-		// Direct test of timer operations without mocks
+		// Direct test of timer operations without mocks.
+		// In the error state handleState ignores timeouts. Otherwise a timer firing during the
+		// test runs the handshake from CmiStateInitStart, which arms a fresh cmiTimeout timer
+		// that may outlive the final stop below.
 		conn := &ShipConnection{
 			handshakeTimerMux: sync.Mutex{},
 			mux:               sync.Mutex{},
 			remoteSKI:         "test-ski",
+			smeState:          model.SmeStateError,
 		}
 
 		var wg sync.WaitGroup
