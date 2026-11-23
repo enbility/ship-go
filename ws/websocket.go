@@ -327,7 +327,7 @@ func (w *WebsocketConnection) WriteMessageToWebsocketConnection(message []byte) 
 	case w.shipWriteChannel <- message:
 	default:
 		// too many messages are pending, this doesn't look good
-		return fmt.Errorf("%w: websocket message for remote SKI %s (buffer size: %d)", 
+		return fmt.Errorf("%w: websocket message for remote SKI %s (buffer size: %d)",
 			api.ErrBufferFull, w.remoteSki, DefaultWriteBufferSize)
 	}
 

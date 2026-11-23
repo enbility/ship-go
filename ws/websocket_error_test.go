@@ -1,9 +1,12 @@
 package ws
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -358,14 +361,13 @@ func TestReadPumpPanicReportsConnectionError(t *testing.T) {
 // readShipPump's own "ignore read errors if the connection got closed" check then lets it
 // exit silently - so the hub keeps the dead connection registered exactly as before.
 //
-// The panic is provoked the way it can actually happen at runtime: the ship write channel is
-// closed while the pump is running, so the pump's own deferred closeShipWriteChannel() closes
-// an already closed channel.
+// The panic is injected below the write pump: the client socket is dialled through a net.Conn
+// that panics on Write once armed. Reads are unaffected, so only writeShipPump unwinds.
 func TestWritePumpPanicReportsConnectionError(t *testing.T) {
 	serverUp := make(chan struct{})
 	serverDone := make(chan struct{})
 
-	server, resp, clientConn := newWSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -378,12 +380,23 @@ func TestWritePumpPanicReportsConnectionError(t *testing.T) {
 			}
 		}
 	}))
-	defer func() {
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-		server.Close()
-	}()
+	defer server.Close()
+
+	var armed atomic.Bool
+	dialer := websocket.Dialer{
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &panicOnWriteConn{Conn: conn, armed: &armed}, nil
+		},
+	}
+	clientConn, resp, err := dialer.Dial(strings.Replace(server.URL, "http://", "ws://", 1), nil)
+	require.NoError(t, err)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	<-serverUp
 
 	var reported atomic.Int32
@@ -397,12 +410,8 @@ func TestWritePumpPanicReportsConnectionError(t *testing.T) {
 	sut := NewWebsocketConnection(clientConn, "test-ski")
 	sut.InitDataProcessing(reader)
 
-	// let both pumps reach their loops
-	time.Sleep(100 * time.Millisecond)
-
-	// Closing the channel from the outside makes the pump leave its loop and then panic in
-	// its own deferred closeShipWriteChannel().
-	sut.closeShipWriteChannel()
+	armed.Store(true)
+	require.NoError(t, sut.WriteMessageToWebsocketConnection([]byte{0x01, 0x00}))
 
 	require.Eventually(t, func() bool { return reported.Load() == 1 },
 		5*time.Second, 10*time.Millisecond,
@@ -413,4 +422,17 @@ func TestWritePumpPanicReportsConnectionError(t *testing.T) {
 	assert.NotNil(t, sut.connClosedError(), "the panic path must record the cause")
 
 	<-serverDone
+}
+
+// panicOnWriteConn panics on the first Write after armed is set.
+type panicOnWriteConn struct {
+	net.Conn
+	armed *atomic.Bool
+}
+
+func (c *panicOnWriteConn) Write(b []byte) (int, error) {
+	if c.armed.CompareAndSwap(true, false) {
+		panic("injected write panic")
+	}
+	return c.Conn.Write(b)
 }
