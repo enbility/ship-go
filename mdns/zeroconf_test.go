@@ -1,6 +1,7 @@
 package mdns
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -8,12 +9,11 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"context"
 
+	"github.com/enbility/ship-go/api"
 	"github.com/enbility/zeroconf/v3"
 	zapi "github.com/enbility/zeroconf/v3/api"
 	zmocks "github.com/enbility/zeroconf/v3/mocks"
-	"github.com/enbility/ship-go/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -64,7 +64,8 @@ func (z *ZeroconfSuite) Test_Shutdown() {
 // Test_DuplicateStart verifies that calling Start() twice without Shutdown
 // does not launch a second chanListener goroutine.
 func (z *ZeroconfSuite) Test_DuplicateStart() {
-	cb := func(elements map[string]string, name, host, serviceType string, addresses []net.IP, port int, remove bool) {}
+	cb := func(elements map[string]string, name, host, serviceType string, addresses []net.IP, port int, remove bool) {
+	}
 
 	z.sut.Start(api.PairingModeBoth, false, cb)
 	time.Sleep(50 * time.Millisecond)
@@ -119,7 +120,8 @@ func (z *ZeroconfSuite) Test_RestartAfterShutdown() {
 // Test_GoroutineLeakOnShutdown verifies that goroutines are properly cleaned up
 // after multiple Start->Shutdown cycles on the same provider instance.
 func (z *ZeroconfSuite) Test_GoroutineLeakOnShutdown() {
-	cb := func(elements map[string]string, name, host, serviceType string, addresses []net.IP, port int, remove bool) {}
+	cb := func(elements map[string]string, name, host, serviceType string, addresses []net.IP, port int, remove bool) {
+	}
 
 	// Use a single provider across multiple cycles (this is what triggers the leak)
 	provider := NewZeroconfProvider([]net.Interface{})
@@ -342,7 +344,7 @@ func configureMockClientConn(t *testing.T, conn *zmocks.MockPacketConn, inbound 
 	}).Maybe()
 }
 
-func configureMockServerConn(t *testing.T, conn *zmocks.MockPacketConn, clientInbound chan<- mockPacket) chan mockPacket {
+func configureMockServerConn(t *testing.T, conn *zmocks.MockPacketConn, clientInbounds []chan mockPacket) {
 	t.Helper()
 
 	serverInbound := make(chan mockPacket, 1)
@@ -359,10 +361,13 @@ func configureMockServerConn(t *testing.T, conn *zmocks.MockPacketConn, clientIn
 
 	conn.EXPECT().WriteTo(mock.Anything, mock.AnythingOfType("int"), mock.Anything).RunAndReturn(
 		func(b []byte, ifIndex int, dst net.Addr) (int, error) {
-			clientInbound <- mockPacket{
+			packet := mockPacket{
 				data:    append([]byte(nil), b...),
 				ifIndex: ifIndex,
 				src:     &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 5353},
+			}
+			for _, inbound := range clientInbounds {
+				inbound <- packet
 			}
 			return len(b), nil
 		}).Maybe()
@@ -371,8 +376,6 @@ func configureMockServerConn(t *testing.T, conn *zmocks.MockPacketConn, clientIn
 		close(serverInbound)
 		return nil
 	}).Maybe()
-
-	return serverInbound
 }
 
 type MockZeroconfFactory struct {
@@ -382,7 +385,7 @@ type MockZeroconfFactory struct {
 
 func (f *MockZeroconfFactory) Register(serviceName, serviceType, domain string, port int, txt []string, ifaces []net.Interface) (ZeroconfServerInterface, error) {
 	opts := []zeroconf.ServerOption{zeroconf.TTL(120), zeroconf.WithServerConnFactory(f.connFactory), zeroconf.WithServerInterfaceProvider(f.interfaceProvider)}
-	return zeroconf.Register(serviceName, shipZeroConfServiceType, shipZeroConfDomain, port, txt, ifaces, opts...)
+	return zeroconf.Register(serviceName, serviceType, domain, port, txt, ifaces, opts...)
 }
 
 func (f *MockZeroconfFactory) Browse(ctx context.Context, service, domain string, entries, removed chan<- *zeroconf.ServiceEntry, opts ...zeroconf.ClientOption) error {
@@ -392,11 +395,17 @@ func (f *MockZeroconfFactory) Browse(ctx context.Context, service, domain string
 }
 
 func TestZeroconf_WithMockConnections(t *testing.T) {
-	clientInbound := make(chan mockPacket, 32)
-	querySeen := make(chan struct{}, 1)
-
-	clientConn := zmocks.NewMockPacketConn(t)
-	configureMockClientConn(t, clientConn, clientInbound, querySeen)
+	// SHIP and pairing each open a browser and receive their own copy of
+	// every multicast packet sent by an announcing server.
+	clientInbounds := make([]chan mockPacket, 2)
+	querySignals := make([]chan struct{}, len(clientInbounds))
+	clientConns := make([]*zmocks.MockPacketConn, len(clientInbounds))
+	for i := range clientConns {
+		clientInbounds[i] = make(chan mockPacket, 32)
+		querySignals[i] = make(chan struct{}, 1)
+		clientConns[i] = zmocks.NewMockPacketConn(t)
+		configureMockClientConn(t, clientConns[i], clientInbounds[i], querySignals[i])
+	}
 
 	factory := zmocks.NewMockConnectionFactory(t)
 
@@ -407,17 +416,18 @@ func TestZeroconf_WithMockConnections(t *testing.T) {
 		factoryMu.Lock()
 		defer factoryMu.Unlock()
 
-		createIPv4Calls++
-		if createIPv4Calls == 1 {
-			return clientConn, nil
+		if createIPv4Calls < len(clientConns) {
+			conn := clientConns[createIPv4Calls]
+			createIPv4Calls++
+			return conn, nil
 		}
 
 		serverConn := zmocks.NewMockPacketConn(t)
-		configureMockServerConn(t, serverConn, clientInbound)
+		configureMockServerConn(t, serverConn, clientInbounds)
 		return serverConn, nil
-	}).Times(3)
+	}).Times(len(clientConns) + 2)
 
-	factory.EXPECT().CreateIPv6Conn(mock.Anything).Return(nil, errors.New("IPv6 unavailable")).Times(3)
+	factory.EXPECT().CreateIPv6Conn(mock.Anything).Return(nil, errors.New("IPv6 unavailable")).Times(len(clientConns) + 2)
 
 	mockFactory := MockZeroconfFactory{
 		connFactory:       factory,
@@ -432,7 +442,9 @@ func TestZeroconf_WithMockConnections(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		sut.Shutdown()
-		close(clientInbound)
+		for _, inbound := range clientInbounds {
+			close(inbound)
+		}
 	})
 
 	var mux sync.Mutex
@@ -443,6 +455,7 @@ func TestZeroconf_WithMockConnections(t *testing.T) {
 			elements:  elements,
 			name:      name,
 			host:      host,
+			service:   serviceType,
 			addresses: addresses,
 			port:      port,
 		}
@@ -456,16 +469,18 @@ func TestZeroconf_WithMockConnections(t *testing.T) {
 		}
 	}
 
-	require.True(t, sut.Start(api.PairingModeOff, false, cb))
+	require.True(t, sut.Start(api.PairingModeListener, false, cb))
 
-	require.Eventually(t, func() bool {
-		select {
-		case <-querySeen:
-			return true
-		default:
-			return false
-		}
-	}, 3*time.Second, 20*time.Millisecond, "browse client did not start querying over the mocked connection")
+	for _, querySeen := range querySignals {
+		require.Eventually(t, func() bool {
+			select {
+			case <-querySeen:
+				return true
+			default:
+				return false
+			}
+		}, 3*time.Second, 20*time.Millisecond, "browse client did not start querying over the mocked connection")
+	}
 
 	instanceID, err := sut.AnnounceService(shipZeroConfServiceType, "dummytest", 4289, []string{"more=more"})
 	require.NoError(t, err)
@@ -475,20 +490,20 @@ func TestZeroconf_WithMockConnections(t *testing.T) {
 		defer mux.Unlock()
 
 		entry, found := searchElement(addedEntries, "dummytest")
-		return found && entry.elements["more"] == "more" && entry.port == 4289
+		return found && entry.service == shipZeroConfServiceType && entry.elements["more"] == "more" && entry.port == 4289
 	}, 5*time.Second, 20*time.Millisecond)
 
-	sut.UnannounceService(instanceID)
+	require.NoError(t, sut.UnannounceService(instanceID))
 
 	require.Eventually(t, func() bool {
 		mux.Lock()
 		defer mux.Unlock()
 
 		entry, found := searchElement(removedEntries, "dummytest")
-		return found && entry.elements["more"] == "more" && entry.port == 4289
+		return found && entry.service == shipZeroConfServiceType && entry.elements["more"] == "more" && entry.port == 4289
 	}, 2*time.Second, 20*time.Millisecond)
 
-	instanceID, err = sut.AnnounceService(shipZeroConfDomain, "test", 4289, []string{"test=test"})
+	instanceID, err = sut.AnnounceService(shipPairingZeroConfServiceType, "test", 4289, []string{"test=test"})
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
@@ -496,19 +511,19 @@ func TestZeroconf_WithMockConnections(t *testing.T) {
 		defer mux.Unlock()
 
 		entry, found := searchElement(addedEntries, "test")
-		return found && entry.elements["test"] == "test" && entry.port == 4289
+		return found && entry.service == shipPairingZeroConfServiceType && entry.elements["test"] == "test" && entry.port == 4289
 	}, 5*time.Second, 20*time.Millisecond)
 
-	sut.UnannounceService(instanceID)
+	require.NoError(t, sut.UnannounceService(instanceID))
 
 	require.Eventually(t, func() bool {
 		mux.Lock()
 		defer mux.Unlock()
 
 		entry, found := searchElement(removedEntries, "test")
-		return found && entry.elements["test"] == "test" && entry.port == 4289
+		return found && entry.service == shipPairingZeroConfServiceType && entry.elements["test"] == "test" && entry.port == 4289
 	}, 2*time.Second, 20*time.Millisecond)
-	
-	_, err = sut.AnnounceService(shipZeroConfDomain, "", 4289, []string{"test=test"})
+
+	_, err = sut.AnnounceService(shipPairingZeroConfServiceType, "", 4289, []string{"test=test"})
 	require.Error(t, err)
 }
