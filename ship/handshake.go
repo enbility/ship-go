@@ -311,10 +311,12 @@ func isDataExchangeState(state model.ShipMessageExchangeState) bool {
 
 // set the handshake timer to a new duration and start the channel
 func (c *ShipConnection) setHandshakeTimer(timerType timeoutTimerType, duration time.Duration) {
-	c.stopHandshakeTimer()
-
 	c.handshakeTimerMux.Lock()
 	defer c.handshakeTimerMux.Unlock()
+
+	// Stop the previous timer under the same lock, so two concurrent calls can't both stop
+	// the same timer and then each start one, leaving the first one running unstopped.
+	c.stopHandshakeTimerLocked()
 
 	// Create a new done channel for this timer
 	c.handshakeTimerDone = make(chan struct{})
@@ -327,8 +329,9 @@ func (c *ShipConnection) setHandshakeTimer(timerType timeoutTimerType, duration 
 		defer close(done) // Signal completion when this goroutine exits
 
 		c.handshakeTimerMux.Lock()
-		// Check if this timer is still active
-		if c.handshakeTimer == nil {
+		// Check if this timer is still the active one. Checking for nil is not enough: a timer
+		// that fired just before being replaced would otherwise take over and expire its successor.
+		if c.handshakeTimer == nil || c.handshakeTimerDone != done {
 			c.handshakeTimerMux.Unlock()
 			return
 		}
@@ -345,6 +348,11 @@ func (c *ShipConnection) stopHandshakeTimer() <-chan struct{} {
 	c.handshakeTimerMux.Lock()
 	defer c.handshakeTimerMux.Unlock()
 
+	return c.stopHandshakeTimerLocked()
+}
+
+// stopHandshakeTimerLocked is stopHandshakeTimer for callers already holding handshakeTimerMux
+func (c *ShipConnection) stopHandshakeTimerLocked() <-chan struct{} {
 	if c.handshakeTimer == nil {
 		// No timer running, return closed channel
 		ch := make(chan struct{})
