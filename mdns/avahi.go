@@ -363,9 +363,11 @@ func (a *AvahiProvider) attemptReconnect(cb api.MdnsResolveCB, serviceData *mdns
 		for instanceID, serviceState := range statesToRestore {
 			// Capture service type before any map deletions below
 			serviceType := "_shippairing._tcp" // Default fallback
+			a.mux.Lock()
 			if instanceInfo, exists := a.serviceInstances[instanceID]; exists {
 				serviceType = instanceInfo.ServiceType
 			}
+			a.mux.Unlock()
 			if _, err := a.AnnounceService(serviceType, serviceState.Name, serviceState.Port, serviceState.Txt); err != nil {
 				logging.Log().Debugf("mdns: avahi - error re-announcing service %s: %v", serviceState.Name, err)
 				continue

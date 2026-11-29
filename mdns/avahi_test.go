@@ -3,6 +3,7 @@ package mdns
 import (
 	"errors"
 	"net"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -506,6 +507,76 @@ func (a *AvahiSuite) Test_Announce_Pairing() {
 
 	// Test calling UnannounceService on non-existent service
 	a.sut.UnannounceService("nonexistent")
+}
+
+func (a *AvahiSuite) Test_ReconnectWhileAnnouncementsChange() {
+	const serviceCount = 32
+	// Keep both workers schedulable even when the test runner defaults to one P.
+	if runtime.GOMAXPROCS(0) < 2 {
+		previous := runtime.GOMAXPROCS(2)
+		defer runtime.GOMAXPROCS(previous)
+	}
+	provider := a.sut
+	a.avahiMock.EXPECT().Setup(mock.Anything).Return(nil).Times(2)
+	a.avahiMock.EXPECT().Start().Return().Times(2)
+	a.avahiMock.EXPECT().GetAPIVersion().Return(0, nil).Times(2)
+	a.avahiMock.EXPECT().ServiceBrowserNew(
+		mock.Anything, mock.Anything, int32(avahi.InterfaceUnspec), int32(avahi.ProtoUnspec),
+		shipZeroConfServiceType, shipZeroConfDomain, uint32(0),
+	).Return(a.serviceBrowserMock, nil).Times(2)
+	a.avahiMock.EXPECT().ServiceBrowserFree(a.serviceBrowserMock).Return().Once()
+	a.avahiMock.EXPECT().Shutdown().Return().Once()
+	a.avahiMock.EXPECT().EntryGroupNew().Return(a.entryGroupMock, nil)
+	a.entryGroupMock.EXPECT().AddService(
+		mock.Anything, mock.Anything, mock.Anything,
+		"restored", shipPairingZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything,
+	).Return(nil).Times(2 * serviceCount)
+	a.entryGroupMock.EXPECT().AddService(
+		mock.Anything, mock.Anything, mock.Anything,
+		"temporary", shipPairingZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything,
+	).Return(nil).Times(serviceCount)
+	a.entryGroupMock.EXPECT().Commit().Return(nil)
+
+	// Start publishing and removing services once reconnect frees the first
+	// stale entry group, while the remaining groups still need restoring.
+	var startWrites sync.Once
+	writerReady := make(chan struct{})
+	writesDone := make(chan error, 1)
+	a.avahiMock.EXPECT().EntryGroupFree(a.entryGroupMock).Run(func(avahi.EntryGroupInterface) {
+		startWrites.Do(func() {
+			go func() {
+				defer close(writesDone)
+				close(writerReady)
+				for range serviceCount {
+					instanceID, err := provider.AnnounceService(shipPairingZeroConfServiceType, "temporary", 4729, nil)
+					if err == nil {
+						err = provider.UnannounceService(instanceID)
+					}
+					if err != nil {
+						writesDone <- err
+						return
+					}
+				}
+			}()
+			<-writerReady
+		})
+	}).Return()
+
+	a.Require().True(provider.Start(api.PairingModeOff, true, processMdnsEntry))
+	defer provider.Shutdown()
+	defer startWrites.Do(func() {}) // Cleanup must not start the writer if reconnect never did.
+	for range serviceCount {
+		_, err := provider.AnnounceService(shipPairingZeroConfServiceType, "restored", 4729, nil)
+		a.Require().NoError(err)
+	}
+
+	provider.attemptReconnect(processMdnsEntry, nil)
+	select {
+	case err := <-writesDone:
+		a.Require().NoError(err)
+	case <-time.After(2 * time.Second):
+		a.T().Fatal("concurrent announcement changes did not complete")
+	}
 }
 
 func (a *AvahiSuite) Test_Avahi_Reconnect() {
