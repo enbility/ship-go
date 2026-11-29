@@ -650,9 +650,10 @@ func init() {
 // ---------------------------------------------------------------------
 
 func (s *IssuesSuite) Test_AvahiAnnounceDoesNotDeadlockChanListener() {
-	avahiMock := avahiMocks.NewServerInterface(s.T())
-	serviceBrowserMock := avahiMocks.NewServiceBrowserInterface(s.T())
-	entryGroupMock := avahiMocks.NewEntryGroupInterface(s.T())
+	t := s.T()
+	avahiMock := avahiMocks.NewServerInterface(t)
+	serviceBrowserMock := avahiMocks.NewServiceBrowserInterface(t)
+	entryGroupMock := avahiMocks.NewEntryGroupInterface(t)
 
 	sut := NewAvahiProvider([]int32{1})
 	sut.avServer = avahiMock
@@ -674,58 +675,82 @@ func (s *IssuesSuite) Test_AvahiAnnounceDoesNotDeadlockChanListener() {
 		uint32(0)).Return(serviceBrowserMock, nil).Once()
 
 	noopCB := func(map[string]string, string, string, string, []net.IP, int, bool) {}
-	assert.True(s.T(), sut.Start(api.PairingModeBoth, true, noopCB))
+	s.Require().True(sut.Start(api.PairingModeBoth, true, noopCB))
 
 	announceEntered := make(chan struct{})
 	listenerProgressed := make(chan struct{})
 
-	// The D-Bus reply for EntryGroupNew is only delivered once the signal
-	// loop can hand its pending service to chanListener - i.e. once
-	// chanListener got past getIfaceIndexes.
+	// Wait for the listener to get past getIfaceIndexes. If the test
+	// fails, cancellation also releases the announcement's provider lock.
 	avahiMock.EXPECT().EntryGroupNew().RunAndReturn(func() (avahi.EntryGroupInterface, error) {
 		close(announceEntered)
-		<-listenerProgressed
-		return entryGroupMock, nil
+		select {
+		case <-listenerProgressed:
+			return entryGroupMock, nil
+		case <-t.Context().Done():
+			return nil, t.Context().Err()
+		}
 	}).Once()
 	entryGroupMock.EXPECT().AddService(
 		mock.Anything, mock.Anything, mock.Anything,
 		"test", shipZeroConfServiceType, shipZeroConfDomain,
 		"", mock.Anything, mock.Anything,
-	).Return(nil).Once()
-	entryGroupMock.EXPECT().Commit().Return(nil).Once()
+	).Return(nil).Maybe()
+	entryGroupMock.EXPECT().Commit().Return(nil).Maybe()
+	avahiMock.EXPECT().EntryGroupFree(entryGroupMock).Return().Maybe()
+	avahiMock.EXPECT().ServiceBrowserFree(serviceBrowserMock).Return().Twice()
+	avahiMock.EXPECT().Shutdown().Return().Once()
 
 	// chanListener reaches ResolveService only after getIfaceIndexes returned.
 	avahiMock.On("ResolveService",
 		mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 		mock.Anything, mock.Anything, mock.Anything,
-	).Run(func(args mock.Arguments) {
+	).Run(func(mock.Arguments) {
 		close(listenerProgressed)
-	}).Return(avahi.Service{}, errors.New("not resolved in this test")).Once()
+	}).Return(avahi.Service{}, errors.New("not resolved in this test")).Maybe()
 
-	announceDone := make(chan error, 1)
+	announceDone := make(chan struct{})
+	var announceErr error
 	go func() {
-		_, err := sut.AnnounceService(shipZeroConfServiceType, "test", 4729, []string{"txtvers=1"})
-		announceDone <- err
+		defer close(announceDone)
+		_, announceErr = sut.AnnounceService(shipZeroConfServiceType, "test", 4729, []string{"txtvers=1"})
 	}()
-
-	<-announceEntered
-
-	// The signal loop hands a browsed service to chanListener while the
-	// announce is in flight.
-	go func() {
-		sut.addServiceChan <- avahi.Service{
-			Interface: 1, // must match ifaceIndexes[0] so processService continues
-			Name:      "TestService",
-			Type:      shipZeroConfServiceType,
-			Domain:    shipZeroConfDomain,
-			Aprotocol: -1,
+	t.Cleanup(func() {
+		// The test context is canceled before cleanup runs.
+		select {
+		case <-announceDone:
+			sut.Shutdown()
+		case <-time.After(2 * time.Second):
+			t.Error("announcement did not exit after test cancellation")
 		}
-	}()
+	})
 
 	select {
-	case err := <-announceDone:
-		assert.Nil(s.T(), err, "announce should succeed")
+	case <-announceEntered:
 	case <-time.After(2 * time.Second):
-		s.T().Fatal("deadlock (#78): chanListener is blocked on a.mux while AnnounceService waits for its D-Bus reply")
+		t.Fatal("announcement did not reach EntryGroupNew")
+	}
+
+	// Hand a browsed service to the listener while the announce is in flight.
+	service := avahi.Service{
+		Interface: 1, // Must match ifaceIndexes[0] to reach ResolveService.
+		Name:      "TestService",
+		Type:      shipZeroConfServiceType,
+		Domain:    shipZeroConfDomain,
+		Aprotocol: -1,
+	}
+	select {
+	case sut.addServiceChan <- service:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Avahi listener did not receive the service")
+	}
+
+	select {
+	case <-announceDone:
+		s.Require().NoError(announceErr)
+		entryGroupMock.AssertNumberOfCalls(t, "AddService", 1)
+		entryGroupMock.AssertNumberOfCalls(t, "Commit", 1)
+	case <-time.After(2 * time.Second):
+		t.Fatal("deadlock (#78): chanListener is blocked on a.mux while AnnounceService waits for its D-Bus reply")
 	}
 }
