@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/enbility/go-avahi v1.1.0
-	github.com/enbility/zeroconf/v3 v3.0.0-20260410070239-bf752832c353
+	github.com/enbility/zeroconf/v3 v3.0.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/sasha-s/go-deadlock v0.3.5
 	github.com/stretchr/testify v1.11.1

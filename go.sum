@@ -2,8 +2,8 @@ github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/enbility/go-avahi v1.1.0 h1:b8N49/Sx4WU6pvvISEo6TFuEHgoUg+MEK5m9JhGg/EA=
 github.com/enbility/go-avahi v1.1.0/go.mod h1:H64mhYcAQUGUUnVqMdZQf93kPecH4M79xwH95Lddt3U=
-github.com/enbility/zeroconf/v3 v3.0.0-20260410070239-bf752832c353 h1:sj4epjpyMo4GSa99F2l3VVM1mmO6ksl4donC2wB7heA=
-github.com/enbility/zeroconf/v3 v3.0.0-20260410070239-bf752832c353/go.mod h1:BUMIPiTdomsxyy5DASr5siS4/NIbpOyGo3fU8q4tlYk=
+github.com/enbility/zeroconf/v3 v3.0.0 h1:g+9pjasPOwrk2A5pBMHyg9aCaomAaG/ONf6Ir332ISg=
+github.com/enbility/zeroconf/v3 v3.0.0/go.mod h1:BUMIPiTdomsxyy5DASr5siS4/NIbpOyGo3fU8q4tlYk=
 github.com/godbus/dbus/v5 v5.2.2 h1:TUR3TgtSVDmjiXOgAAyaZbYmIeP3DPkld3jgKGV8mXQ=
 github.com/godbus/dbus/v5 v5.2.2/go.mod h1:3AAv2+hPq5rdnr5txxxRwiGjPXamgoIHgz9FPBfOp3c=
 github.com/gorilla/websocket v1.5.3 h1:saDtZ6Pbx/0u+bgYQ3q96pZgCzfhKXGPqt7kZ72aNNg=
