@@ -75,7 +75,8 @@ func (s *InitServerSuite) BeforeTest(suiteName, testName string) {
 }
 
 func (s *InitServerSuite) AfterTest(suiteName, testName string) {
-	s.sut.stopHandshakeTimer()
+	// Close the connection which will properly stop timers and wait for completion
+	s.sut.CloseConnection(false, 4001, "test cleanup")
 }
 
 func (s *InitServerSuite) Test_Init() {
@@ -107,7 +108,9 @@ func (s *InitServerSuite) Test_ServerWait_InvalidMsgType() {
 	s.sut.handleState(false, []byte{0x05, 0x00})
 
 	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
-	assert.Nil(s.T(), s.lastMessage())
+	// TC_SHIP_CMI_001: the server rejects an invalid CMI message by sending a
+	// CMI message (MessageType=0, MessageValue=0) before closing.
+	assert.Equal(s.T(), model.ShipInit, s.lastMessage())
 }
 
 func (s *InitServerSuite) Test_ServerWait_InvalidData() {
@@ -116,7 +119,9 @@ func (s *InitServerSuite) Test_ServerWait_InvalidData() {
 	s.sut.handleState(false, []byte{model.MsgTypeInit, 0x05})
 
 	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
-	assert.Nil(s.T(), s.lastMessage())
+	// TC_SHIP_CMI_001: the server rejects an invalid CMI message by sending a
+	// CMI message (MessageType=0, MessageValue=0) before closing.
+	assert.Equal(s.T(), model.ShipInit, s.lastMessage())
 }
 
 func (s *InitServerSuite) Test_ServerWait_Timeout() {
@@ -126,4 +131,31 @@ func (s *InitServerSuite) Test_ServerWait_Timeout() {
 
 	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
 	assert.Nil(s.T(), s.lastMessage())
+}
+
+// Test for the error path in handshakeInit_cmiStateServerWait when WriteMessageToWebsocketConnection fails
+func (s *InitServerSuite) Test_ServerWait_WriteMessageError() {
+	s.sut.setState(model.CmiStateServerWait, nil)
+
+	// Clear existing mock expectations
+	s.mockWSWrite.ExpectedCalls = nil
+	s.mockWSWrite.Calls = nil
+
+	// Set up basic mocks without write expectation
+	s.mockWSWrite.EXPECT().InitDataProcessing(mock.Anything).Return().Maybe()
+	s.mockWSWrite.EXPECT().IsDataConnectionClosed().Return(false, nil).Maybe()
+	s.mockWSWrite.EXPECT().CloseDataConnection(mock.Anything, mock.Anything).Return().Maybe()
+
+	// Make WriteMessageToWebsocketConnection fail
+	s.mux.Lock()
+	s.wsReturnFailure = assert.AnError
+	s.mux.Unlock()
+
+	s.mockWSWrite.EXPECT().WriteMessageToWebsocketConnection(model.ShipInit).Return(assert.AnError).Once()
+
+	s.sut.handshakeInit_cmiStateServerWait(model.ShipInit)
+
+	// Verify state changed to error due to WriteMessageToWebsocketConnection failure
+	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
+	assert.Equal(s.T(), false, s.sut.handshakeTimerRunning)
 }

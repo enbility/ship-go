@@ -2,7 +2,9 @@ package mdns
 
 import (
 	"fmt"
+	"math/rand"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 
@@ -20,18 +22,27 @@ type mdnsServiceData struct {
 	Txt []string
 }
 
+// instanceData holds service instance information for cleanup
+type instanceData struct {
+	ServiceType string
+	ServiceName string
+	Port        int
+	Txt         []string
+}
+
 type AvahiProvider struct {
 	ifaceIndexes []int32
 
-	avServer     avahi.ServerInterface
-	avEntryGroup avahi.EntryGroupInterface
-	avBrowser    avahi.ServiceBrowserInterface
+	avServer         avahi.ServerInterface
+	avBrowser        avahi.ServiceBrowserInterface // For _ship._tcp browsing
+	avPairingBrowser avahi.ServiceBrowserInterface // For _shippairing._tcp browsing
 
 	autoReconnect   bool
 	manualShutdown  bool
 	setupSuccessful bool
 	listenerRunning bool
 
+	pairingMode     api.PairingMode // The pairing mode
 	mdnsServiceData *mdnsServiceData
 
 	resolveCB api.MdnsResolveCB
@@ -42,25 +53,72 @@ type AvahiProvider struct {
 	shutdownChan                      chan struct{}
 	addServiceChan, removeServiceChan chan avahi.Service
 
-	mux   sync.Mutex
-	muxEl sync.RWMutex // used for serviceElements
+	// One EntryGroup per service instance - fixes architectural flaw
+	instanceEntryGroups map[string]avahi.EntryGroupInterface // instanceID -> dedicated EntryGroup
+	instanceStates      map[string]*mdnsServiceData          // instanceID -> service data
+
+	// Instance management for the new interface
+	instanceCounter  int
+	serviceInstances map[string]*instanceData // instanceID -> service data
+
+	mux sync.Mutex
+	// muxIface guards ifaceIndexes only, deliberately not mux.
+	//
+	// Announce, Start, Shutdown and attemptReconnect all hold mux across blocking D-Bus
+	// round trips, and chanListener needs the interface indexes for every browsed service.
+	// With one shared lock that closes a deadlock cycle (#78): the announcing goroutine
+	// holds mux inside EntryGroupNew, chanListener waits for mux in getIfaceIndexes, and
+	// the Avahi signal loop is parked sending into the browse channel chanListener would
+	// drain - so the D-Bus reply that would release mux can never be delivered. Keeping
+	// the indexes on their own lock takes chanListener out of that cycle.
+	muxIface sync.RWMutex
+	muxEl    sync.RWMutex // used for serviceElements
+
+	// Prevent multiple reconnection goroutines
+	reconnectInProgress bool
+	reconnectMux        sync.Mutex
 }
 
 func NewAvahiProvider(ifaceIndexes []int32) *AvahiProvider {
 	return &AvahiProvider{
-		avServer:        avahi.ServerNew(),
-		setupSuccessful: false,
-		ifaceIndexes:    ifaceIndexes,
-		serviceElements: make(map[string]map[string]string),
+		avServer:            avahi.ServerNew(),
+		setupSuccessful:     false,
+		ifaceIndexes:        ifaceIndexes,
+		serviceElements:     make(map[string]map[string]string),
+		instanceEntryGroups: make(map[string]avahi.EntryGroupInterface), // One per instance
+		instanceStates:      make(map[string]*mdnsServiceData),          // One per instance
+		instanceCounter:     0,
+		serviceInstances:    make(map[string]*instanceData),
 	}
 }
 
+// UpdateInterfaces updates the interface indexes in a thread-safe manner.
+// AvahiProvider uses ifaceIndexes; ifaces is ignored.
+func (a *AvahiProvider) UpdateInterfaces(_ []net.Interface, ifaceIndexes []int32) {
+	a.muxIface.Lock()
+	defer a.muxIface.Unlock()
+	a.ifaceIndexes = ifaceIndexes
+}
+
+// getIfaceIndexes returns a copy of the interface indexes in a thread-safe manner
+func (a *AvahiProvider) getIfaceIndexes() []int32 {
+	a.muxIface.RLock()
+	defer a.muxIface.RUnlock()
+	// Return a copy to avoid race conditions
+	indexesCopy := make([]int32, len(a.ifaceIndexes))
+	copy(indexesCopy, a.ifaceIndexes)
+	return indexesCopy
+}
+
+// AvahiProvider implements the standard MdnsProviderInterface
+// For multi-service support, wrap with MultiServiceAdapter
 var _ api.MdnsProviderInterface = (*AvahiProvider)(nil)
 
-func (a *AvahiProvider) Start(autoReconnect bool, cb api.MdnsResolveCB) bool {
+func (a *AvahiProvider) Start(pairingMode api.PairingMode, autoReconnect bool, cb api.MdnsResolveCB) bool {
 	a.mux.Lock()
 	defer a.mux.Unlock()
 
+	a.pairingMode = pairingMode
 	a.autoReconnect = autoReconnect
 	a.resolveCB = cb
 	a.manualShutdown = false
@@ -71,7 +129,16 @@ func (a *AvahiProvider) Start(autoReconnect bool, cb api.MdnsResolveCB) bool {
 	}
 	a.setupSuccessful = true
 	if a.shutdownChan == nil {
-		a.shutdownChan = make(chan struct{})
+		// Buffered (capacity 1) so Shutdown()'s send below never blocks
+		// while holding a.mux. If chanListener is busy inside
+		// processService (e.g. parked in a dBus call like ResolveService,
+		// or contending for a.mux via getIfaceIndexes), an unbuffered
+		// send would create a lock/channel deadlock cycle: Shutdown holds
+		// a.mux and waits for the send to complete, while chanListener
+		// cannot return to its select to receive until it either finishes
+		// processService or acquires a.mux -- both of which Shutdown is
+		// blocking.
+		a.shutdownChan = make(chan struct{}, 1)
 	}
 	if a.addServiceChan == nil {
 		a.addServiceChan = make(chan avahi.Service)
@@ -88,13 +155,25 @@ func (a *AvahiProvider) Start(autoReconnect bool, cb api.MdnsResolveCB) bool {
 	}
 
 	// instead of limiting search on specific allowed interfaces, we allow all and filter the results
+	// Browse for _ship._tcp services
 	avBrowser, err := a.avServer.ServiceBrowserNew(a.addServiceChan, a.removeServiceChan, avahi.InterfaceUnspec, avahi.ProtoUnspec, shipZeroConfServiceType, shipZeroConfDomain, 0)
 	if err != nil || avBrowser == nil {
 		a.avServer.Shutdown()
 		return false
 	}
-
 	a.avBrowser = avBrowser
+
+	if pairingMode == api.PairingModeListener || pairingMode == api.PairingModeBoth {
+		// Also browse for _shippairing._tcp services
+		avPairingBrowser, err := a.avServer.ServiceBrowserNew(a.addServiceChan, a.removeServiceChan, avahi.InterfaceUnspec, avahi.ProtoUnspec, shipPairingZeroConfServiceType, shipZeroConfDomain, 0)
+		if err != nil || avPairingBrowser == nil {
+			// If pairing browser fails, log but don't fail completely
+			logging.Log().Debug("mdns: avahi - failed to create pairing browser, pairing discovery disabled", err)
+			// Continue without pairing support
+		} else {
+			a.avPairingBrowser = avPairingBrowser
+		}
+	}
 
 	// autoReconnect is only called with false if the systems does not know if
 	// avahi should be used in the first place.
@@ -105,7 +184,11 @@ func (a *AvahiProvider) Start(autoReconnect bool, cb api.MdnsResolveCB) bool {
 
 	if !a.listenerRunning {
 		a.listenerRunning = true
-		go a.chanListener(cb)
+		// Capture channels for the goroutine so it does not read the
+		// provider fields directly. This avoids a data race with
+		// Shutdown() nilling a.shutdownChan / a.addServiceChan /
+		// a.removeServiceChan after closing them.
+		go a.chanListener(cb, a.shutdownChan, a.addServiceChan, a.removeServiceChan)
 	}
 
 	return true
@@ -131,6 +214,11 @@ func (a *AvahiProvider) Shutdown() {
 			a.shutdownChan <- struct{}{}
 		}
 	}
+	// Also free the pairing browser if it exists
+	if a.avPairingBrowser != nil {
+		a.avServer.ServiceBrowserFree(a.avPairingBrowser)
+		a.avPairingBrowser = nil
+	}
 	a.listenerRunning = false
 	if a.shutdownChan != nil {
 		close(a.shutdownChan)
@@ -146,70 +234,36 @@ func (a *AvahiProvider) Shutdown() {
 	}
 	a.mux.Unlock()
 
-	// Unannounce the service
-	a.Unannounce()
+	// Wait for any reconnection goroutine to stop
+	for {
+		a.reconnectMux.Lock()
+		inProgress := a.reconnectInProgress
+		a.reconnectMux.Unlock()
+
+		if !inProgress {
+			break
+		}
+
+		logging.Log().Debug("mdns: avahi - waiting for reconnection goroutine to stop")
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	// Unannounce all service instances
+	a.mux.Lock()
+	instancesToRemove := make([]string, 0, len(a.serviceInstances))
+	for instanceID := range a.serviceInstances {
+		instancesToRemove = append(instancesToRemove, instanceID)
+	}
+	a.mux.Unlock()
+
+	for _, instanceID := range instancesToRemove {
+		_ = a.UnannounceService(instanceID)
+	}
 
 	a.mux.Lock()
 	defer a.mux.Unlock()
 
 	a.avServer.Shutdown()
-	a.avEntryGroup = nil
-}
-
-func (a *AvahiProvider) Announce(serviceName string, port int, txt []string) error {
-	a.mux.Lock()
-	defer a.mux.Unlock()
-
-	// store the data for reconnection
-	a.mdnsServiceData = &mdnsServiceData{
-		Name: serviceName,
-		Port: port,
-		Txt:  txt,
-	}
-
-	logging.Log().Debug("mdns: using avahi")
-
-	var btxt [][]byte
-	for _, t := range txt {
-		btxt = append(btxt, []byte(t))
-	}
-
-	entryGroup, err := a.avServer.EntryGroupNew()
-	if err != nil {
-		return err
-	}
-
-	for _, iface := range a.ifaceIndexes {
-		// conversion is safe, as port values are always positive
-		err = entryGroup.AddService(iface, avahi.ProtoUnspec, 0, serviceName, shipZeroConfServiceType, shipZeroConfDomain, "", uint16(port), btxt) // #nosec G115
-		if err != nil {
-			return err
-		}
-	}
-
-	err = entryGroup.Commit()
-	if err != nil {
-		return err
-	}
-
-	a.avEntryGroup = entryGroup
-
-	return nil
-}
-
-func (a *AvahiProvider) Unannounce() {
-	a.mux.Lock()
-	defer a.mux.Unlock()
-
-	// clean up the reconnection data
-	a.mdnsServiceData = nil
-
-	if a.avEntryGroup == nil {
-		return
-	}
-
-	a.avServer.EntryGroupFree(a.avEntryGroup)
-	a.avEntryGroup = nil
 }
 
 func (a *AvahiProvider) avahiCallback(event avahi.Event) {
@@ -229,33 +283,114 @@ func (a *AvahiProvider) avahiCallback(event avahi.Event) {
 	if a.mdnsServiceData != nil {
 		serviceData = a.mdnsServiceData
 	}
+
+	// Keep instanceEntryGroups: the stale entry group objects will be freed in
+	// attemptReconnect after the new entry group is committed (create-then-swap).
+	// Freeing them here (before reconnect) would be premature and could race with
+	// the reconnect goroutine.
+
 	a.mux.Unlock()
+
+	// Prevent multiple reconnection goroutines
+	a.reconnectMux.Lock()
+	if a.reconnectInProgress {
+		a.reconnectMux.Unlock()
+		logging.Log().Debug("mdns: avahi - reconnection already in progress")
+		return
+	}
+	a.reconnectInProgress = true
+	a.reconnectMux.Unlock()
 
 	// try to reconnect until successull
 	go a.attemptReconnect(cb, serviceData)
 }
 
-// attempt to reconnect to the avahi daemon endlessly
+// attempt to reconnect to the avahi daemon with exponential backoff
 func (a *AvahiProvider) attemptReconnect(cb api.MdnsResolveCB, serviceData *mdnsServiceData) {
+	defer func() {
+		// Clear the reconnection flag when done
+		a.reconnectMux.Lock()
+		a.reconnectInProgress = false
+		a.reconnectMux.Unlock()
+	}()
+
+	baseDelay := time.Second
+	maxDelay := 30 * time.Second // Maximum 30 seconds between attempts
+	currentDelay := baseDelay
+	attempt := 0
+
 	for {
 		a.mux.Lock()
-		isManualShutdown := a.manualShutdown
-		a.mux.Unlock()
-		if isManualShutdown {
+		if a.manualShutdown {
+			a.mux.Unlock()
 			return
 		}
+		a.mux.Unlock()
 
-		<-time.After(time.Second)
+		// Wait with exponential backoff
+		time.Sleep(currentDelay)
+		attempt++
 
-		if !a.Start(true, cb) {
+		logging.Log().Tracef("mdns: avahi - reconnection attempt %d (delay: %v)", attempt, currentDelay)
+
+		if !a.Start(a.pairingMode, true, cb) {
+			// Exponential backoff with jitter
+			currentDelay = currentDelay * 2
+			// Add jitter (±10%)
+			// Using math/rand is appropriate here for non-cryptographic timing jitter
+			jitter := time.Duration(float64(currentDelay) * 0.1 * (2*rand.Float64() - 1)) //nolint:gosec
+			currentDelay = currentDelay + jitter
+			if currentDelay > maxDelay {
+				currentDelay = maxDelay
+			}
 			continue
 		}
 
-		logging.Log().Debug("mdns: avahi - reconnected")
+		logging.Log().Debug("mdns: avahi - reconnected successfully")
 
-		if serviceData != nil {
-			if err := a.Announce(serviceData.Name, serviceData.Port, serviceData.Txt); err != nil {
-				logging.Log().Debug("mdns: avahi - error re-announcing service:", err)
+		// Restore all services from serviceStates
+		a.mux.Lock()
+		statesToRestore := make(map[string]*mdnsServiceData)
+		for instanceID, serviceState := range a.instanceStates {
+			statesToRestore[instanceID] = serviceState
+		}
+		a.mux.Unlock()
+
+		// restoredShipServices tracks service names already re-announced for the
+		// legacy compatibility check below (keyed by service name).
+		restoredShipServices := make(map[string]bool)
+
+		for instanceID, serviceState := range statesToRestore {
+			// Capture service type before any map deletions below
+			serviceType := "_shippairing._tcp" // Default fallback
+			if instanceInfo, exists := a.serviceInstances[instanceID]; exists {
+				serviceType = instanceInfo.ServiceType
+			}
+			if _, err := a.AnnounceService(serviceType, serviceState.Name, serviceState.Port, serviceState.Txt); err != nil {
+				logging.Log().Debugf("mdns: avahi - error re-announcing service %s: %v", serviceState.Name, err)
+				continue
+			}
+			// create-then-swap: new entry group is now committed; release the stale
+			// (disconnected-server) entry group and remove the old instance ID.
+			// AnnounceService has already registered a new instance ID for this service.
+			a.mux.Lock()
+			if oldEG, ok := a.instanceEntryGroups[instanceID]; ok {
+				a.avServer.EntryGroupFree(oldEG)
+				delete(a.instanceEntryGroups, instanceID)
+			}
+			delete(a.instanceStates, instanceID)
+			delete(a.serviceInstances, instanceID)
+			a.mux.Unlock()
+
+			if serviceType == shipZeroConfServiceType {
+				restoredShipServices[serviceState.Name] = true
+			}
+		}
+
+		// Legacy compatibility: also restore from serviceData if available and not already restored
+		if serviceData != nil && !restoredShipServices[serviceData.Name] {
+			if _, err := a.AnnounceService(shipZeroConfServiceType, serviceData.Name, serviceData.Port, serviceData.Txt); err != nil {
+				logging.Log().Debug("mdns: avahi - error re-announcing legacy service:", err)
 			}
 		}
 
@@ -263,17 +398,24 @@ func (a *AvahiProvider) attemptReconnect(cb api.MdnsResolveCB, serviceData *mdns
 	}
 }
 
-// listen to service changes and shutdown
-func (a *AvahiProvider) chanListener(cb api.MdnsResolveCB) {
+// listen to service changes and shutdown.
+// shutdownChan, addServiceChan and removeServiceChan are passed in so this
+// goroutine never reads the provider fields directly -- Shutdown() is free
+// to close and nil those fields without racing against this select.
+func (a *AvahiProvider) chanListener(
+	cb api.MdnsResolveCB,
+	shutdownChan chan struct{},
+	addServiceChan, removeServiceChan chan avahi.Service,
+) {
 	for {
 		select {
-		case <-a.shutdownChan:
+		case <-shutdownChan:
 			return
-		case service := <-a.addServiceChan:
+		case service := <-addServiceChan:
 			if err := a.processService(service, false, cb); err != nil {
 				logging.Log().Debug("mdns: avahi -", err)
 			}
-		case service := <-a.removeServiceChan:
+		case service := <-removeServiceChan:
 			if err := a.processService(service, true, cb); err != nil {
 				logging.Log().Debug("mdns: avahi -", err)
 			}
@@ -285,11 +427,13 @@ func (a *AvahiProvider) chanListener(cb api.MdnsResolveCB) {
 // as avahi returns a service per interface, we need to combine them
 func (a *AvahiProvider) processService(service avahi.Service, remove bool, cb api.MdnsResolveCB) error {
 	// check if the service is within the allowed list
+	// Get a thread-safe copy of interface indexes
+	ifaceIndexes := a.getIfaceIndexes()
 	allow := false
-	if len(a.ifaceIndexes) == 1 && a.ifaceIndexes[0] == avahi.InterfaceUnspec {
+	if len(ifaceIndexes) == 1 && ifaceIndexes[0] == avahi.InterfaceUnspec {
 		allow = true
 	} else {
-		for _, iface := range a.ifaceIndexes {
+		for _, iface := range ifaceIndexes {
 			if service.Interface == iface {
 				allow = true
 				break
@@ -322,7 +466,7 @@ func (a *AvahiProvider) processRemovedService(service avahi.Service, cb api.Mdns
 	elements := a.serviceElements[getServiceUniqueKey(service)]
 	a.muxEl.RUnlock()
 
-	cb(elements, service.Name, service.Host, nil, -1, true)
+	cb(elements, service.Name, service.Host, service.Type, nil, -1, true)
 
 	return nil
 }
@@ -333,7 +477,14 @@ func (a *AvahiProvider) processAddedService(service avahi.Service, cb api.MdnsRe
 	for _, element := range service.Txt {
 		txt = append(txt, string(element))
 	}
-	elements := parseTxt(txt)
+	elements, uniqueKeys := parseTxt(txt)
+	if !uniqueKeys {
+		return fmt.Errorf("duplicate keys in txt record: %v", txt)
+	}
+
+	if !validateTxtversOrder(txt) {
+		return fmt.Errorf("invalid order - must lead with txtvers: %v", txt)
+	}
 
 	logging.Log().Trace("mdns: avahi - process add service:", service.Name, service.Type, service.Domain, service.Host, service.Address, service.Port, elements)
 
@@ -348,7 +499,7 @@ func (a *AvahiProvider) processAddedService(service avahi.Service, cb api.MdnsRe
 	a.serviceElements[getServiceUniqueKey(service)] = elements
 	a.muxEl.Unlock()
 
-	cb(elements, service.Name, service.Host, []net.IP{address}, int(service.Port), false)
+	cb(elements, service.Name, service.Host, service.Type, []net.IP{address}, int(service.Port), false)
 
 	return nil
 }
@@ -356,4 +507,108 @@ func (a *AvahiProvider) processAddedService(service avahi.Service, cb api.MdnsRe
 // Create a unique key for a ship service
 func getServiceUniqueKey(service avahi.Service) string {
 	return fmt.Sprintf("%s-%s-%s-%d-%d", service.Name, service.Type, service.Domain, service.Protocol, service.Interface)
+}
+
+/* Enhanced Provider Interface Implementation - TDD Stubs */
+
+// AnnounceService announces a specific service type and returns an instance ID
+func (a *AvahiProvider) AnnounceService(serviceType, serviceName string, port int, txt []string) (string, error) {
+	// Use existing announcement logic but with configurable service type
+	// This extends the current Announce() method to support different service types
+
+	a.mux.Lock()
+	defer a.mux.Unlock()
+
+	if a.avServer == nil {
+		return "", api.ErrServiceNotStarted
+	}
+
+	// Generate unique instance ID first
+	a.instanceCounter++
+	instanceID := strconv.Itoa(a.instanceCounter)
+
+	// Create dedicated EntryGroup for this instance - no sharing
+	entryGroup, err := a.avServer.EntryGroupNew()
+	if err != nil {
+		return "", fmt.Errorf("failed to create entry group for instance %s: %w", instanceID, err)
+	}
+	a.instanceEntryGroups[instanceID] = entryGroup
+
+	// Convert TXT records to Avahi format ([][]byte)
+	btxt := make([][]byte, len(txt))
+	for i, t := range txt {
+		btxt[i] = []byte(t)
+	}
+
+	// Add service to the dedicated EntryGroup
+	// Note: For _shippairing._tcp, we use the same port as the SHIP server since pairing connects to the same WebSocket endpoint
+	for _, iface := range a.getIfaceIndexes() {
+		err := entryGroup.AddService(iface, avahi.ProtoUnspec, 0, serviceName, serviceType, shipZeroConfDomain, "", uint16(port), btxt) // #nosec G115
+		if err != nil {
+			// Clean up the EntryGroup we just created since AddService failed
+			a.avServer.EntryGroupFree(entryGroup)
+			delete(a.instanceEntryGroups, instanceID)
+			return "", fmt.Errorf("failed to add %s service: %w", serviceType, err)
+		}
+	}
+
+	// Commit the EntryGroup
+	if err := entryGroup.Commit(); err != nil {
+		// Clean up the EntryGroup we just created since Commit failed
+		a.avServer.EntryGroupFree(entryGroup)
+		delete(a.instanceEntryGroups, instanceID)
+		return "", fmt.Errorf("failed to commit %s service: %w", serviceType, err)
+	}
+
+	// Store service data for this instance only after successful commit
+	a.instanceStates[instanceID] = &mdnsServiceData{
+		Name: serviceName,
+		Port: port,
+		Txt:  txt,
+	}
+
+	// Store instance mapping for cleanup
+	a.serviceInstances[instanceID] = &instanceData{
+		ServiceType: serviceType,
+		ServiceName: serviceName,
+		Port:        port,
+		Txt:         txt,
+	}
+
+	// For _ship._tcp, also store legacy reconnection data for compatibility
+	if serviceType == shipZeroConfServiceType {
+		a.mdnsServiceData = &mdnsServiceData{
+			Name: serviceName,
+			Port: port,
+			Txt:  txt,
+		}
+	}
+
+	return instanceID, nil
+}
+
+// UnannounceService removes a service instance by its instance ID
+func (a *AvahiProvider) UnannounceService(instanceID string) error {
+	a.mux.Lock()
+	defer a.mux.Unlock()
+
+	// Look up instance data
+	_, exists := a.serviceInstances[instanceID]
+	if !exists {
+		return api.ErrPairingNotActive
+	}
+
+	// Shutdown the dedicated EntryGroup for this instance
+	if entryGroup, entryExists := a.instanceEntryGroups[instanceID]; entryExists {
+		a.avServer.EntryGroupFree(entryGroup)
+		delete(a.instanceEntryGroups, instanceID)
+	}
+
+	// Clean up instance state
+	delete(a.instanceStates, instanceID)
+
+	// Clean up instance mapping
+	delete(a.serviceInstances, instanceID)
+
+	return nil
 }

@@ -12,7 +12,7 @@ import (
 
 // SME_HELLO_STATE_READY_INIT
 func (c *ShipConnection) handshakeHello_Init() {
-	if err := c.handshakeHelloSend(model.ConnectionHelloPhaseTypeReady, tHelloInit, false); err != nil {
+	if err := c.handshakeHelloSend(model.ConnectionHelloPhaseTypeReady, getHelloInitTimeout(), false); err != nil {
 		c.setAndHandleState(model.SmeHelloStateAbort)
 		return
 	}
@@ -48,12 +48,18 @@ func (c *ShipConnection) handshakeHello_ReadyListen(timeout bool, message []byte
 
 		// if we got a prolongation request, accept it
 		if *hello.ProlongationRequest {
-			if c.infoProvider.AllowWaitingForTrust(c.remoteShipID) {
-				// re-init timer
-				c.setHandshakeTimer(timeoutTimerTypeWaitForReady, tHelloInit)
+			// SHIP 13.4.4.1.3, common procedure to decide an incoming prolongation request: an
+			// accepted request increases the Wait-For-Ready-Timer by T_hello_inc. Restarting it
+			// would lose the time that was left.
+			if c.acceptProlongationRequest() &&
+				c.extendHandshakeTimer(timeoutTimerTypeWaitForReady, getHelloIncTimeout()) {
+				c.acceptedProlongationRequests++
 			}
 
-			if err := c.handshakeHelloSend(model.ConnectionHelloPhaseTypeReady, tHelloInit, false); err != nil {
+			// common procedure for sending an SME "hello" update: announce the current value of
+			// the Wait-For-Ready-Timer, and none if it is not active
+			remaining, _ := c.handshakeTimerRemaining(timeoutTimerTypeWaitForReady)
+			if err := c.handshakeHelloSend(model.ConnectionHelloPhaseTypeReady, remaining, false); err != nil {
 				c.endHandshakeWithError(err)
 			}
 
@@ -78,13 +84,41 @@ func (c *ShipConnection) handshakeHello_ReadyListen(timeout bool, message []byte
 	c.handleState(false, nil)
 }
 
+// acceptProlongationRequest decides an incoming prolongation request in state READY.
+//
+// SHIP 13.4.4.1.3 requires accepting at least two prolongation requests and sets no maximum, but
+// leaves every further one to the SME User ("Otherwise: No specific action required"). The first
+// two are therefore accepted unconditionally, even when the application does not allow waiting
+// for trust: in state READY that request comes from a peer that needs more time, not from this
+// node waiting for its own trust decision.
+//
+// Each accepted request adds T_hello_inc, so accepting every further one would let a burst push
+// the deadline arbitrarily far out. A further request is only accepted while at most T_hello_init
+// is left, and while the application still allows waiting: a peer asking in time before the
+// deadline is served, and the timer never exceeds T_hello_init + 2 * T_hello_inc.
+func (c *ShipConnection) acceptProlongationRequest() bool {
+	// SHIP 13.4.4.1.3: the first two prolongation requests SHALL be accepted
+	if c.acceptedProlongationRequests < helloProlongationRequestsAlwaysAccepted {
+		return true
+	}
+
+	// any further one is the SME User's choice: only while at most T_hello_init is left, and while
+	// the application still allows waiting
+	remaining, running := c.handshakeTimerRemaining(timeoutTimerTypeWaitForReady)
+	if !running || remaining > getHelloInitTimeout() {
+		return false
+	}
+
+	return c.infoProvider.AllowWaitingForTrust(c.remoteSKI)
+}
+
 func (c *ShipConnection) handshakeHello_ReadyTimeout() {
 	c.setAndHandleState(model.SmeHelloStateAbort)
 }
 
 // SME_HELLO_ABORT
 func (c *ShipConnection) handshakeHello_Abort() {
-	c.stopHandshakeTimer()
+	c.stopTimerSafe()
 
 	if err := c.handshakeHelloSend(model.ConnectionHelloPhaseTypeAborted, 0, false); err != nil {
 		c.endHandshakeWithError(err)
@@ -96,7 +130,7 @@ func (c *ShipConnection) handshakeHello_Abort() {
 
 // SME_HELLO_PENDING_INIT
 func (c *ShipConnection) handshakeHello_PendingInit() {
-	if err := c.handshakeHelloSend(model.ConnectionHelloPhaseTypePending, tHelloInit, false); err != nil {
+	if err := c.handshakeHelloSend(model.ConnectionHelloPhaseTypePending, getHelloInitTimeout(), false); err != nil {
 		c.endHandshakeWithError(err)
 		return
 	}
@@ -113,7 +147,7 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 	if timeout {
 		// The device needs to be in a state for the user to allow trusting the device
 		// e.g. either the web UI or by other means
-		if !c.infoProvider.AllowWaitingForTrust(c.remoteShipID) {
+		if !c.infoProvider.AllowWaitingForTrust(c.remoteSKI) {
 			c.handshakeHello_PendingTimeout()
 		} else {
 			c.handshakeHello_PendingProlongationRequest()
@@ -137,7 +171,7 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 			return
 		}
 
-		c.stopHandshakeTimer()
+		c.stopTimerSafe()
 
 		// conversion is safe
 		newDuration := time.Duration(*hello.Waiting) * time.Millisecond // #nosec G115
@@ -154,14 +188,16 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 		}
 
 		if newDuration < tHelloProlongMin {
-			// I interpret 13.4.4.1.3 Page 64 Line 1550-1553 as this resulting in a timeout state
-			// TODO: verify this
+			// SHIP protocol violation: waiting time below minimum threshold (1 second)
+			// Abort connection to prevent potential timing attacks and ensure protocol compliance
+			// This protects against malicious devices sending extremely short waiting times
+			// that could bypass prolongation mechanisms or cause race conditions
 			c.setAndHandleState(model.SmeHelloStateAbort)
 		}
 
 	case model.ConnectionHelloPhaseTypePending:
 		if hello.Waiting != nil && hello.ProlongationRequest == nil {
-			c.stopHandshakeTimer()
+			c.stopTimerSafe()
 
 			// conversion is safe
 			newDuration := time.Duration(*hello.Waiting) * time.Millisecond // #nosec G115
@@ -179,8 +215,10 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 			}
 
 			if newDuration < tHelloProlongMin {
-				// I interpret 13.4.4.1.3 Page 64 Line 1557-1560 as this resulting in a timeout state
-				// TODO: verify this
+				// SHIP protocol violation: waiting time below minimum threshold (1 second)
+				// Abort connection to prevent potential timing attacks and ensure protocol compliance
+				// This protects against malicious devices sending extremely short waiting times
+				// that could bypass prolongation mechanisms or cause race conditions
 				c.setAndHandleState(model.SmeHelloStateAbort)
 			}
 
@@ -189,7 +227,7 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 
 		if hello.Waiting == nil && hello.ProlongationRequest != nil && *hello.ProlongationRequest {
 			// if we got a prolongation request, accept it
-			if err := c.handshakeHelloSend(model.ConnectionHelloPhaseTypePending, tHelloInit, false); err != nil {
+			if err := c.handshakeHelloSend(model.ConnectionHelloPhaseTypePending, getHelloInitTimeout(), false); err != nil {
 				c.endHandshakeWithError(err)
 			}
 
@@ -218,8 +256,13 @@ func (c *ShipConnection) handshakeHello_PendingProlongationRequest() {
 		return
 	}
 
-	// TODO: we need to set the timer to the last received waiting value
-	c.setHandshakeTimer(timeoutTimerTypeProlongRequestReply, tHelloInit)
+	// Use the last received waiting value for the prolongation request reply timer
+	timeout := c.lastReceivedWaitingValue
+	if timeout == 0 {
+		// Fallback to default timeout if no waiting value was received
+		timeout = getHelloInitTimeout()
+	}
+	c.setHandshakeTimer(timeoutTimerTypeProlongRequestReply, timeout)
 }
 
 func (c *ShipConnection) handshakeHello_PendingTimeout() {
@@ -234,7 +277,7 @@ func (c *ShipConnection) handshakeHello_PendingTimeout() {
 	}
 
 	if c.lastReceivedWaitingValue == 0 {
-		newValue := float64(tHelloInit.Milliseconds()) * 1.1
+		newValue := float64(getHelloInitTimeout().Milliseconds()) * 1.1
 		c.lastReceivedWaitingValue = time.Duration(newValue)
 	}
 	c.setHandshakeTimer(timeoutTimerTypeProlongRequestReply, c.lastReceivedWaitingValue)
@@ -248,7 +291,7 @@ func (c *ShipConnection) handshakeHelloSend(phase model.ConnectionHelloPhaseType
 	}
 
 	if waitingDuration > 0 {
-		helloMsg.ConnectionHello.Waiting = util.Ptr(uint(waitingDuration.Milliseconds()))
+		helloMsg.ConnectionHello.Waiting = util.Ptr(uint(waitingDuration.Milliseconds())) //#nosec G115
 	}
 	if prolongation {
 		helloMsg.ConnectionHello.ProlongationRequest = &prolongation

@@ -9,13 +9,21 @@ import (
 )
 
 // convert incoming EEBUS json format into standard json format
-func JsonFromEEBUSJson(json []byte) []byte {
-	var result = bytes.ReplaceAll(json, []byte("[{"), []byte("{"))
+func JsonFromEEBUSJson(data []byte) []byte {
+	// The PMCP device mistakenly adds an `0x00` byte at the end of many
+	// messages. Trim it first so the remaining bytes are valid JSON.
+	data = bytes.Trim(data, "\x00")
+
+	// Compact JSON to remove extra whitespaces
+	var compacted bytes.Buffer
+	if err := json.Compact(&compacted, data); err == nil {
+		data = compacted.Bytes()
+	}
+
+	var result = bytes.ReplaceAll(data, []byte("[{"), []byte("{"))
 	result = bytes.ReplaceAll(result, []byte("},{"), []byte(","))
 	result = bytes.ReplaceAll(result, []byte("}]"), []byte("}"))
 	result = bytes.ReplaceAll(result, []byte("[]"), []byte("{}"))
-	// The PMCP device mistakenly adds an `0x00` byte at the end of many messages.
-	result = bytes.Trim(result, "\x00")
 	return result
 }
 
@@ -24,7 +32,7 @@ func process_eebus_json_hierarchie_level(data interface{}) interface{} {
 	temp := data
 	switch temp.(type) {
 	case *ordered.OrderedMap:
-		var new_array []interface{} = make([]interface{}, 0)
+		var new_array = make([]interface{}, 0)
 
 		orderedData := data.(*ordered.OrderedMap)
 		iter := orderedData.EntriesIter()
@@ -40,7 +48,7 @@ func process_eebus_json_hierarchie_level(data interface{}) interface{} {
 		return new_array
 
 	case []interface{}:
-		var new_array []interface{} = make([]interface{}, 0)
+		var new_array = make([]interface{}, 0)
 		for _, value := range data.([]interface{}) {
 			var new_value = process_eebus_json_hierarchie_level(value)
 			new_array = append(new_array, new_value)
@@ -56,7 +64,7 @@ func JsonIntoEEBUSJson(data []byte) (string, error) {
 	// EEBUS defines the items to be ordered in the array,
 	// so we can't use map[string]interface{} as that would
 	// cause a random order when Unmarshalling
-	var temp *ordered.OrderedMap = ordered.NewOrderedMap()
+	var temp = ordered.NewOrderedMap()
 
 	if err := json.Unmarshal(data, &temp); err != nil {
 		return "", err

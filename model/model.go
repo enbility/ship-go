@@ -93,8 +93,10 @@ const (
 	PinInputPermissionTypeOk   PinInputPermissionType = "ok"
 )
 
+// MessageProtocolHandshakeError is the SME "protocol handshake error" message: SHIP 13.4.4.2.1
+// defines it by the root tag "messageProtocolHandshakeError", wrapping the error number.
 type MessageProtocolHandshakeError struct {
-	Error MessageProtocolHandshakeErrorErrorType `json:"error"`
+	MessageProtocolHandshakeError MessageProtocolHandshakeErrorType `json:"messageProtocolHandshakeError"`
 }
 
 type ConnectionPinStateType struct {
@@ -184,6 +186,5 @@ type AccessMethods struct {
 type AccessMethodsType struct {
 	Id        *string    `json:"id"`
 	DnsSdMDns *DnsSdMDns `json:"dnsSd_mDns,omitempty"`
-	// According to the Spec Dns should be of type *Dns, but the SHM 2.0 only uses a string and would cause a crash
-	Dns *string `json:"dns,omitempty"`
+	Dns       *Dns       `json:"dns,omitempty"`
 }

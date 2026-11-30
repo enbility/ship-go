@@ -2,7 +2,6 @@ package ws
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -13,8 +12,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const connIsClosedError string = "connection is closed"
-
 // Handling of the actual websocket connection to a remote device
 type WebsocketConnection struct {
 	// The actual websocket connection
@@ -23,11 +20,19 @@ type WebsocketConnection struct {
 	// The implementation handling message processing
 	dataProcessing api.WebsocketDataReaderInterface
 
-	// The connection was closed
-	closeChannel chan struct{}
-
 	// The ship write channel for outgoing SHIP messages
 	shipWriteChannel chan []byte
+
+	// Closed exactly once, by writeShipPump itself, right before it returns.
+	writeDone chan struct{}
+
+	// A close is underway, so no new SHIP messages are accepted. Guarded by muxShipWrite.
+	closing bool
+
+	// The close code/reason writeShipPump writes as a close frame after draining shipWriteChannel.
+	// Set at most once, guarded by muxShipWrite. An empty reason means no close frame is written.
+	closeCode   int
+	closeReason string
 
 	// internal handling of closed connections
 	connectionClosed bool
@@ -36,6 +41,9 @@ type WebsocketConnection struct {
 	connectionClosedError error
 
 	remoteSki string
+
+	// Goroutine lifecycle management
+	pumpsWg sync.WaitGroup
 
 	muxConnClosed sync.Mutex
 	muxShipWrite  sync.Mutex
@@ -80,41 +88,55 @@ func (w *WebsocketConnection) isConnClosed() bool {
 }
 
 func (w *WebsocketConnection) run() {
-	w.shipWriteChannel = make(chan []byte, 1) // Send outgoing ship messages
-	w.closeChannel = make(chan struct{}, 1)   // Listen to close events
+	w.shipWriteChannel = make(chan []byte, DefaultWriteBufferSize) // Send outgoing ship messages
+	w.writeDone = make(chan struct{})
 
+	w.pumpsWg.Add(2)
 	go w.readShipPump()
 	go w.writeShipPump()
 }
 
 // writePump pumps messages from the SPINE and SHIP writeChannels to the websocket connection
 func (w *WebsocketConnection) writeShipPump() {
-	ticker := time.NewTicker(pingPeriod)
+	defer w.pumpsWg.Done()
+	defer close(w.writeDone)
 	defer func() {
-		ticker.Stop()
-		close(w.shipWriteChannel)
+		if r := recover(); r != nil {
+			logging.Log().Debug(w.remoteSki, "panic in writeShipPump:", r)
+
+			// Same reasoning as in readShipPump below: closing the socket is not enough,
+			// ReportConnectionError is the only route from here to
+			// ShipConnection.CloseConnection and thus to Hub.HandleConnectionClosed.
+			// Without it the dead connection stays registered - and readShipPump will not
+			// make up for it, because w.close() has marked the connection closed and its
+			// own loop then exits silently.
+			report := !w.isConnClosed()
+			w.close()
+			if report {
+				err := fmt.Errorf("panic while writing a message to %s: %v", w.remoteSki, r)
+				w.setConnClosedError(err)
+				w.dataProcessing.ReportConnectionError(err)
+			}
+		}
 	}()
+	ticker := time.NewTicker(pingPeriod)
+	defer ticker.Stop()
 
 	for {
 		select {
-		case <-w.closeChannel:
-			return
-
 		case message, ok := <-w.shipWriteChannel:
 			if w.isConnClosed() {
 				return
 			}
 
 			if !ok {
+				// The channel was closed with everything queued before that point already
+				// drained above - write the close frame, if any, from here too, so it can
+				// never overtake a still-queued SHIP message.
 				logging.Log().Debug(w.remoteSki, "ship write channel closed")
-				// The write channel has been closed
-				_ = w.writeMessage(websocket.CloseMessage, []byte{})
+				w.writeCloseFrame()
 				return
 			}
-
-			w.muxConWrite.Lock()
-			_ = w.conn.SetWriteDeadline(time.Now().Add(writeWait))
-			w.muxConWrite.Unlock()
 
 			if !w.writeMessage(websocket.BinaryMessage, message) {
 				return
@@ -129,14 +151,26 @@ func (w *WebsocketConnection) writeShipPump() {
 	}
 }
 
+// writeCloseFrame writes the close frame requested by CloseDataConnection, if any. It runs on the
+// write pump, the only writer, right after draining shipWriteChannel, so it can't overtake or be
+// overtaken by a queued SHIP message.
+func (w *WebsocketConnection) writeCloseFrame() {
+	w.muxShipWrite.Lock()
+	code, reason := w.closeCode, w.closeReason
+	w.muxShipWrite.Unlock()
+
+	if reason == "" {
+		return
+	}
+
+	_ = w.writeMessage(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason))
+}
+
 func (w *WebsocketConnection) handlePing() {
 	if w.isConnClosed() {
 		return
 	}
 
-	w.muxConWrite.Lock()
-	_ = w.conn.SetWriteDeadline(time.Now().Add(writeWait))
-	w.muxConWrite.Unlock()
 	_ = w.writeMessage(websocket.PingMessage, nil)
 }
 
@@ -148,38 +182,52 @@ func (w *WebsocketConnection) closeWithError(err error, reason string) {
 
 // readShipPump checks for messages from the websocket connection
 func (w *WebsocketConnection) readShipPump() {
+	defer w.pumpsWg.Done()
+	defer func() {
+		if r := recover(); r != nil {
+			logging.Log().Debug(w.remoteSki, "panic in readShipPump:", r)
+
+			// Treat it like any other read failure below: closing the socket is not
+			// enough. ReportConnectionError is the only route from here to
+			// ShipConnection.CloseConnection, and that is the only caller of
+			// Hub.HandleConnectionClosed - so without it the dead connection stays
+			// registered and the SKI is never dialled or accepted again.
+			// As with the read error path, stay quiet if the connection was closed anyway.
+			report := !w.isConnClosed()
+			w.close()
+			if report {
+				err := fmt.Errorf("panic while handling a message from %s: %v", w.remoteSki, r)
+				w.setConnClosedError(err)
+				w.dataProcessing.ReportConnectionError(err)
+			}
+		}
+	}()
 	_ = w.conn.SetReadDeadline(time.Now().Add(pongWait))
 	w.conn.SetPongHandler(func(string) error { _ = w.conn.SetReadDeadline(time.Now().Add(pongWait)); return nil })
 
 	for {
-		select {
-		case <-w.closeChannel:
+		if w.isConnClosed() {
 			return
-
-		default:
-			if w.isConnClosed() {
-				return
-			}
-
-			message, err := w.readWebsocketMessage()
-			// ignore read errors if the connection got closed
-			if w.isConnClosed() {
-				return
-			}
-
-			if err != nil {
-				logging.Log().Debug(w.remoteSki, "websocket read error: ", err)
-				w.close()
-				w.setConnClosedError(err)
-				w.dataProcessing.ReportConnectionError(err)
-				return
-			}
-
-			text := w.textFromMessage(message)
-			logging.Log().Trace("Recv:", w.remoteSki, text)
-
-			w.dataProcessing.HandleIncomingWebsocketMessage(message)
 		}
+
+		message, err := w.readWebsocketMessage()
+		// ignore read errors if the connection got closed
+		if w.isConnClosed() {
+			return
+		}
+
+		if err != nil {
+			logging.Log().Debug(w.remoteSki, "websocket read error: ", err)
+			w.close()
+			w.setConnClosedError(err)
+			w.dataProcessing.ReportConnectionError(err)
+			return
+		}
+
+		text := w.textFromMessage(message)
+		logging.Log().Trace("Recv:", w.remoteSki, text)
+
+		w.dataProcessing.HandleIncomingWebsocketMessage(message)
 	}
 }
 
@@ -197,7 +245,7 @@ func (w *WebsocketConnection) textFromMessage(msg []byte) string {
 // read a message from the websocket connection
 func (w *WebsocketConnection) readWebsocketMessage() ([]byte, error) {
 	if w.conn == nil {
-		return nil, errors.New("connection is not initialized")
+		return nil, fmt.Errorf("%w for remote SKI %s", api.ErrConnectionNotInitialized, w.remoteSki)
 	}
 
 	msgType, b, err := w.conn.ReadMessage()
@@ -214,11 +262,11 @@ func (w *WebsocketConnection) readWebsocketMessage() ([]byte, error) {
 
 func (w *WebsocketConnection) checkWebsocketMessage(msgType int, data []byte) error {
 	if msgType != websocket.BinaryMessage {
-		return errors.New("message is not a binary message")
+		return fmt.Errorf("websocket message from %s is not binary (type: %d)", w.remoteSki, msgType)
 	}
 
 	if len(data) < 2 {
-		return fmt.Errorf("invalid ship message length")
+		return fmt.Errorf("websocket message from %s too short: %d bytes (minimum 2)", w.remoteSki, len(data))
 	}
 
 	return nil
@@ -233,10 +281,27 @@ func (w *WebsocketConnection) close() {
 
 		w.setConnClosedError(nil)
 
-		close(w.closeChannel)
-
+		// First close the websocket connection to unblock any pending reads
 		if w.conn != nil {
 			_ = w.conn.Close()
+		}
+
+		// Then unblock the write pump too, in case it's not already stopping via CloseDataConnection
+		w.stopShipWrites(0, "")
+
+		// Wait for pumps to finish with a timeout
+		done := make(chan struct{})
+		go func() {
+			w.pumpsWg.Wait()
+			close(done)
+		}()
+
+		select {
+		case <-done:
+			// Pumps exited cleanly
+		case <-time.After(500 * time.Millisecond):
+			// Timeout waiting for pumps
+			logging.Log().Debug(w.remoteSki, "timeout waiting for pump goroutines to exit")
 		}
 	})
 }
@@ -254,11 +319,18 @@ func (w *WebsocketConnection) WriteMessageToWebsocketConnection(message []byte) 
 	w.muxShipWrite.Lock()
 	defer w.muxShipWrite.Unlock()
 
-	if w.isConnClosed() || w.shipWriteChannel == nil {
-		return errors.New(connIsClosedError)
+	if w.closing || w.isConnClosed() || w.shipWriteChannel == nil {
+		return fmt.Errorf("%w for remote SKI %s", api.ErrConnectionClosed, w.remoteSki)
 	}
 
-	w.shipWriteChannel <- message
+	select {
+	case w.shipWriteChannel <- message:
+	default:
+		// too many messages are pending, this doesn't look good
+		return fmt.Errorf("%w: websocket message for remote SKI %s (buffer size: %d)",
+			api.ErrBufferFull, w.remoteSki, DefaultWriteBufferSize)
+	}
+
 	return nil
 }
 
@@ -282,20 +354,35 @@ func (w *WebsocketConnection) writeMessage(messageType int, data []byte) bool {
 // make sure websocket Write is only called once at a time
 func (w *WebsocketConnection) writeMessageWithoutErrorHandling(messageType int, data []byte) error {
 	if w.isConnClosed() {
-		return errors.New(connIsClosedError)
+		return fmt.Errorf("%w for remote SKI %s", api.ErrConnectionClosed, w.remoteSki)
 	}
 
 	w.muxConWrite.Lock()
 	defer w.muxConWrite.Unlock()
+
+	// Every write needs its own deadline. A deadline stays armed on the socket after the
+	// write it was set for, so a connection that has been idle for longer than writeWait
+	// fails its next write with "i/o timeout" - and gorilla latches write errors, which
+	// takes the connection down for good. Setting it here rather than at each call site
+	// keeps that guarantee for pings and close frames too, not just SHIP messages.
+	_ = w.conn.SetWriteDeadline(time.Now().Add(writeWait))
 
 	return w.conn.WriteMessage(messageType, data)
 }
 
 // shutdown the connection and all internals
 func (w *WebsocketConnection) CloseDataConnection(closeCode int, reason string) {
-	// send a close message to the remote side if we have a reason
-	if reason != "" {
-		_ = w.writeMessageWithoutErrorHandling(websocket.CloseMessage, websocket.FormatCloseMessage(closeCode, reason))
+	// Callers queue a final message and close in the same breath - a protocol handshake abort, a
+	// CMI rejection - and close() discards whatever the write pump has not written yet. Stopping
+	// the write pump here, rather than letting close() do it, hands it the close frame to write
+	// too, so both happen from the one goroutine that owns the socket, in queue order.
+	w.stopShipWrites(closeCode, reason)
+
+	select {
+	case <-w.writeDone:
+		// the write pump drained the queue and wrote the close frame, if any
+	case <-time.After(flushTimeout):
+		logging.Log().Debug(w.remoteSki, "timeout waiting for queued SHIP messages to flush before close")
 	}
 
 	w.close()
@@ -307,8 +394,26 @@ func (w *WebsocketConnection) IsDataConnectionClosed() (bool, error) {
 	err := w.connClosedError()
 
 	if isClosed && err == nil {
-		err = errors.New("connection is closed")
+		err = fmt.Errorf("%w for remote SKI %s", api.ErrConnectionClosed, w.remoteSki)
 	}
 
 	return isClosed, err
+}
+
+// stopShipWrites stops accepting new SHIP messages and closes shipWriteChannel exactly once. That
+// wakes writeShipPump's !ok branch, which drains whatever was queued before this point and, if
+// reason is non-empty, writes it as the close frame - both before returning. A no-op if a close is
+// already underway, so CloseDataConnection and close() can both call it safely.
+func (w *WebsocketConnection) stopShipWrites(closeCode int, reason string) {
+	w.muxShipWrite.Lock()
+	defer w.muxShipWrite.Unlock()
+
+	if w.closing || w.shipWriteChannel == nil {
+		return
+	}
+
+	w.closing = true
+	w.closeCode = closeCode
+	w.closeReason = reason
+	close(w.shipWriteChannel)
 }

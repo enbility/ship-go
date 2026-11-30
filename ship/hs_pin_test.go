@@ -83,7 +83,8 @@ func (s *PinSuite) BeforeTest(suiteName, testName string) {
 }
 
 func (s *PinSuite) AfterTest(suiteName, testName string) {
-	s.sut.stopHandshakeTimer()
+	// Close the connection which will properly stop timers and wait for completion
+	s.sut.CloseConnection(false, 4001, "test cleanup")
 }
 
 func (s *PinSuite) Test_Init() {
@@ -115,6 +116,8 @@ func (s *PinSuite) Test_CheckListen_Failure() {
 }
 
 func (s *PinSuite) Test_CheckListen_None() {
+	reader := mocks.NewShipConnectionDataReaderInterface(s.T())
+	s.mockShipInfo.EXPECT().SetupRemoteService(mock.Anything, mock.Anything).Return(reader)
 	s.sut.setState(model.SmePinStateCheckListen, nil)
 
 	pinState := model.ConnectionPinState{
