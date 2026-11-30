@@ -542,3 +542,98 @@ func (a *AvahiSuite) Test_RemoveServiceInstancePerInterface() {
 	assert.Equal(a.T(), 0, len(a.sut.serviceElements))
 	a.sut.muxEl.RUnlock()
 }
+
+func (a *AvahiSuite) Test_RemovingAvahiInstanceWithdrawsItsAddress() {
+	manager, entries := a.discoverySnapshot()
+	a.sut.UpdateInterfaces(nil, []int32{1, 2})
+	first := avahiShipInstance("Meter", "1234", "192.0.2.1", 1)
+	second := avahiShipInstance("Meter", "1234", "192.0.2.2", 2)
+	a.discoverAvahiInstance(manager, first)
+	a.discoverAvahiInstance(manager, second)
+
+	before := entries()
+	a.Require().Contains(before, "Meter")
+	firstIP, secondIP := net.ParseIP(first.Address), net.ParseIP(second.Address)
+	a.Require().ElementsMatch([]net.IP{firstIP, secondIP}, before["Meter"].Addresses)
+
+	a.Require().NoError(a.sut.processService(avahiBrowseEvent(first), true, manager.processMdnsEntry))
+
+	after := entries()
+	a.Require().Contains(after, "Meter", "the peer is still available on interface 2")
+	a.Equal([]net.IP{secondIP}, after["Meter"].Addresses, "interface 1's address should be withdrawn")
+}
+
+func (a *AvahiSuite) Test_RemovingLastAvahiInstanceAfterInterfaceIsDroppedEvictsPeer() {
+	manager, entries := a.discoverySnapshot()
+	a.sut.UpdateInterfaces(nil, []int32{1, 2})
+	first := avahiShipInstance("Meter", "1234", "192.0.2.1", 1)
+	second := avahiShipInstance("Meter", "1234", "192.0.2.1", 2)
+	a.discoverAvahiInstance(manager, first)
+	a.discoverAvahiInstance(manager, second)
+	a.Require().Contains(entries(), "Meter")
+
+	a.sut.UpdateInterfaces(nil, []int32{2})
+	// The refresh may already have retired interface 1's instance.
+	_ = a.sut.processService(avahiBrowseEvent(first), true, manager.processMdnsEntry)
+	a.Require().Contains(entries(), "Meter", "interface 2 still advertises the peer")
+	a.Require().NoError(a.sut.processService(avahiBrowseEvent(second), true, manager.processMdnsEntry))
+
+	a.NotContains(entries(), "Meter", "a dropped interface must not keep a departed peer discoverable")
+}
+
+func avahiShipInstance(name, ski, address string, iface int32) avahi.Service {
+	return avahi.Service{
+		Interface: iface,
+		Protocol:  avahi.ProtoInet,
+		Name:      name,
+		Type:      shipZeroConfServiceType,
+		Domain:    "local",
+		Host:      "meter.local",
+		Address:   address,
+		Port:      4711,
+		Txt:       [][]byte{[]byte("txtvers=1"), []byte("id=" + name), []byte("path=/ship"), []byte("ski=" + ski), []byte("register=false")},
+	}
+}
+
+func avahiBrowseEvent(instance avahi.Service) avahi.Service {
+	return avahi.Service{
+		Interface: instance.Interface,
+		Protocol:  instance.Protocol,
+		Name:      instance.Name,
+		Type:      instance.Type,
+		Domain:    instance.Domain,
+	}
+}
+
+func (a *AvahiSuite) discoverAvahiInstance(manager *MdnsManager, instance avahi.Service) {
+	a.T().Helper()
+	a.avahiMock.EXPECT().ResolveService(
+		instance.Interface, instance.Protocol, instance.Name, instance.Type, instance.Domain, int32(avahi.ProtoUnspec), uint32(0),
+	).Return(instance, nil).Once()
+	a.Require().NoError(a.sut.processService(avahiBrowseEvent(instance), false, manager.processMdnsEntry))
+}
+
+type avahiDiscoverySnapshots chan map[string]*api.MdnsEntry
+
+func (snapshots avahiDiscoverySnapshots) ReportMdnsEntries(entries map[string]*api.MdnsEntry, newEntries bool) {
+	if !newEntries {
+		snapshots <- entries
+	}
+}
+
+func (a *AvahiSuite) discoverySnapshot() (*MdnsManager, func() map[string]*api.MdnsEntry) {
+	manager := NewMDNS("", "", "", "", "", nil, "", "", 0, nil, MdnsProviderSelectionTestSetup)
+	snapshots := make(avahiDiscoverySnapshots, 1)
+	manager.setReportInterface(snapshots)
+	return manager, func() map[string]*api.MdnsEntry {
+		a.T().Helper()
+		manager.RequestMdnsEntries()
+		select {
+		case entries := <-snapshots:
+			return entries
+		case <-time.After(time.Second):
+			a.T().Fatal("timed out waiting for requested mDNS entries")
+			return nil
+		}
+	}
+}
