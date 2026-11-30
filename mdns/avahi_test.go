@@ -3,6 +3,8 @@ package mdns
 import (
 	"errors"
 	"net"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -254,6 +256,189 @@ func (a *AvahiSuite) Test_Shutdown() {
 	a.sut.Shutdown()
 }
 
+func (a *AvahiSuite) Test_ShutdownWaitsForInflightAnnounce() {
+	t := a.T()
+	a.avahiMock.EXPECT().Setup(mock.Anything).Return(nil).Once()
+	a.avahiMock.EXPECT().Start().Return().Once()
+	a.avahiMock.EXPECT().GetAPIVersion().Return(0, nil).Once()
+	a.avahiMock.EXPECT().ServiceBrowserNew(
+		mock.Anything, mock.Anything, int32(avahi.InterfaceUnspec), int32(avahi.ProtoUnspec),
+		shipZeroConfServiceType, shipZeroConfDomain, uint32(0),
+	).Return(a.serviceBrowserMock, nil).Once()
+	a.Require().True(a.sut.Start(api.PairingModeOff, false, processMdnsEntry))
+
+	commitEntered := make(chan struct{})
+	commitReleased := make(chan struct{})
+	commitFinished := make(chan struct{})
+	releaseCommit := sync.OnceFunc(func() { close(commitReleased) })
+	a.avahiMock.EXPECT().EntryGroupNew().Return(a.entryGroupMock, nil).Once()
+	a.entryGroupMock.EXPECT().AddService(
+		mock.Anything, mock.Anything, mock.Anything,
+		"test", shipZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything,
+	).Return(nil).Once()
+	a.entryGroupMock.EXPECT().Commit().Run(func() {
+		close(commitEntered)
+		<-commitReleased
+		close(commitFinished)
+	}).Return(nil).Once()
+	a.avahiMock.EXPECT().ServiceBrowserFree(a.serviceBrowserMock).Return().Once()
+	groupFreed := make(chan struct{})
+	a.avahiMock.EXPECT().EntryGroupFree(a.entryGroupMock).Run(func(avahi.EntryGroupInterface) {
+		select {
+		case <-commitFinished:
+		default:
+			t.Error("Shutdown freed the entry group while Commit was blocked")
+		}
+		close(groupFreed)
+	}).Return().Once()
+	a.avahiMock.EXPECT().Shutdown().Run(func() {
+		select {
+		case <-groupFreed:
+		default:
+			t.Error("Avahi server shut down before the entry group was freed")
+		}
+	}).Return().Once()
+
+	announceDone := make(chan struct{})
+	var instanceID string
+	var announceErr error
+	go func() {
+		defer close(announceDone)
+		instanceID, announceErr = a.sut.AnnounceService(shipZeroConfServiceType, "test", 4729, nil)
+	}()
+
+	shutdownStarted := make(chan struct{})
+	shutdownDone := make(chan struct{})
+	startShutdown := sync.OnceFunc(func() {
+		go func() {
+			defer close(shutdownDone)
+			close(shutdownStarted)
+			a.sut.Shutdown()
+		}()
+	})
+	t.Cleanup(func() {
+		releaseCommit()
+		startShutdown()
+		select {
+		case <-announceDone:
+		case <-time.After(2 * time.Second):
+			t.Error("announcement goroutine did not exit")
+		}
+		select {
+		case <-shutdownDone:
+		case <-time.After(2 * time.Second):
+			t.Error("shutdown goroutine did not exit")
+		}
+	})
+
+	select {
+	case <-commitEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("announcement did not reach Commit")
+	}
+
+	// Start shutdown while Commit is blocked and give it a chance to tear
+	// down the server if it no longer waits for the in-flight announcement.
+	startShutdown()
+	<-shutdownStarted
+	select {
+	case <-shutdownDone:
+		t.Fatal("Shutdown returned before Commit was released")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	releaseCommit()
+	select {
+	case <-announceDone:
+		a.Require().NoError(announceErr)
+		a.Require().NotEmpty(instanceID)
+	case <-time.After(2 * time.Second):
+		t.Fatal("announcement did not complete")
+	}
+	select {
+	case <-shutdownDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Shutdown did not complete after Commit was released")
+	}
+}
+
+func (a *AvahiSuite) Test_AnnounceDoesNotBlockUpdateInterfaces() {
+	t := a.T()
+	newGroupEntered := make(chan struct{})
+	newGroupReleased := make(chan struct{})
+	releaseNewGroup := sync.OnceFunc(func() { close(newGroupReleased) })
+	a.avahiMock.EXPECT().EntryGroupNew().Run(func() {
+		close(newGroupEntered)
+		<-newGroupReleased
+	}).Return(a.entryGroupMock, nil).Once()
+	a.entryGroupMock.EXPECT().AddService(
+		mock.Anything, mock.Anything, mock.Anything,
+		"test", shipZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything,
+	).Return(nil).Once()
+	a.entryGroupMock.EXPECT().Commit().Return(nil).Once()
+
+	announceDone := make(chan struct{})
+	var firstInstanceID string
+	var announceErr error
+	go func() {
+		defer close(announceDone)
+		firstInstanceID, announceErr = a.sut.AnnounceService(shipZeroConfServiceType, "test", 4729, nil)
+	}()
+	var updateDone chan struct{}
+	t.Cleanup(func() {
+		releaseNewGroup()
+		select {
+		case <-announceDone:
+		case <-time.After(2 * time.Second):
+			t.Error("announcement goroutine did not exit")
+		}
+		if updateDone != nil {
+			select {
+			case <-updateDone:
+			case <-time.After(2 * time.Second):
+				t.Error("interface update goroutine did not exit")
+			}
+		}
+	})
+
+	select {
+	case <-newGroupEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("announcement did not reach EntryGroupNew")
+	}
+	updateDone = make(chan struct{})
+	go func() {
+		defer close(updateDone)
+		a.sut.UpdateInterfaces(nil, []int32{2})
+	}()
+	select {
+	case <-updateDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("UpdateInterfaces blocked while EntryGroupNew was in flight")
+	}
+
+	releaseNewGroup()
+	select {
+	case <-announceDone:
+		a.Require().NoError(announceErr)
+		a.Require().NotEmpty(firstInstanceID)
+	case <-time.After(2 * time.Second):
+		t.Fatal("announcement did not complete")
+	}
+
+	// A subsequent announcement must use the new interface regardless of
+	// when the in-flight announcement read the interface list.
+	nextGroup := mocks.NewEntryGroupInterface(t)
+	a.avahiMock.EXPECT().EntryGroupNew().Return(nextGroup, nil).Once()
+	nextGroup.EXPECT().AddService(
+		int32(2), mock.Anything, mock.Anything,
+		"updated", shipZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything,
+	).Return(nil).Once()
+	nextGroup.EXPECT().Commit().Return(nil).Once()
+	_, err := a.sut.AnnounceService(shipZeroConfServiceType, "updated", 4729, nil)
+	a.Require().NoError(err)
+}
+
 func (a *AvahiSuite) Test_Announce() {
 	someError := errors.New("some error")
 	a.sut.avServer = a.avahiMock
@@ -322,6 +507,76 @@ func (a *AvahiSuite) Test_Announce_Pairing() {
 
 	// Test calling UnannounceService on non-existent service
 	a.sut.UnannounceService("nonexistent")
+}
+
+func (a *AvahiSuite) Test_ReconnectWhileAnnouncementsChange() {
+	const serviceCount = 32
+	// Keep both workers schedulable even when the test runner defaults to one P.
+	if runtime.GOMAXPROCS(0) < 2 {
+		previous := runtime.GOMAXPROCS(2)
+		defer runtime.GOMAXPROCS(previous)
+	}
+	provider := a.sut
+	a.avahiMock.EXPECT().Setup(mock.Anything).Return(nil).Times(2)
+	a.avahiMock.EXPECT().Start().Return().Times(2)
+	a.avahiMock.EXPECT().GetAPIVersion().Return(0, nil).Times(2)
+	a.avahiMock.EXPECT().ServiceBrowserNew(
+		mock.Anything, mock.Anything, int32(avahi.InterfaceUnspec), int32(avahi.ProtoUnspec),
+		shipZeroConfServiceType, shipZeroConfDomain, uint32(0),
+	).Return(a.serviceBrowserMock, nil).Times(2)
+	a.avahiMock.EXPECT().ServiceBrowserFree(a.serviceBrowserMock).Return().Once()
+	a.avahiMock.EXPECT().Shutdown().Return().Once()
+	a.avahiMock.EXPECT().EntryGroupNew().Return(a.entryGroupMock, nil)
+	a.entryGroupMock.EXPECT().AddService(
+		mock.Anything, mock.Anything, mock.Anything,
+		"restored", shipPairingZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything,
+	).Return(nil).Times(2 * serviceCount)
+	a.entryGroupMock.EXPECT().AddService(
+		mock.Anything, mock.Anything, mock.Anything,
+		"temporary", shipPairingZeroConfServiceType, shipZeroConfDomain, "", mock.Anything, mock.Anything,
+	).Return(nil).Times(serviceCount)
+	a.entryGroupMock.EXPECT().Commit().Return(nil)
+
+	// Start publishing and removing services once reconnect frees the first
+	// stale entry group, while the remaining groups still need restoring.
+	var startWrites sync.Once
+	writerReady := make(chan struct{})
+	writesDone := make(chan error, 1)
+	a.avahiMock.EXPECT().EntryGroupFree(a.entryGroupMock).Run(func(avahi.EntryGroupInterface) {
+		startWrites.Do(func() {
+			go func() {
+				defer close(writesDone)
+				close(writerReady)
+				for range serviceCount {
+					instanceID, err := provider.AnnounceService(shipPairingZeroConfServiceType, "temporary", 4729, nil)
+					if err == nil {
+						err = provider.UnannounceService(instanceID)
+					}
+					if err != nil {
+						writesDone <- err
+						return
+					}
+				}
+			}()
+			<-writerReady
+		})
+	}).Return()
+
+	a.Require().True(provider.Start(api.PairingModeOff, true, processMdnsEntry))
+	defer provider.Shutdown()
+	defer startWrites.Do(func() {}) // Cleanup must not start the writer if reconnect never did.
+	for range serviceCount {
+		_, err := provider.AnnounceService(shipPairingZeroConfServiceType, "restored", 4729, nil)
+		a.Require().NoError(err)
+	}
+
+	provider.attemptReconnect(processMdnsEntry, nil)
+	select {
+	case err := <-writesDone:
+		a.Require().NoError(err)
+	case <-time.After(2 * time.Second):
+		a.T().Fatal("concurrent announcement changes did not complete")
+	}
 }
 
 func (a *AvahiSuite) Test_Avahi_Reconnect() {
