@@ -2,33 +2,79 @@ package mdns
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/enbility/ship-go/api"
 	"github.com/enbility/ship-go/logging"
-	"github.com/enbility/zeroconf/v2"
+	"github.com/enbility/zeroconf/v3"
+	zeroconfapi "github.com/enbility/zeroconf/v3/api"
 )
 
 // ZeroconfServerInterface abstracts zeroconf.Server for testing
 type ZeroconfServerInterface interface {
 	Shutdown()
-	TTL(uint32)
 }
 
 // ZeroconfFactoryInterface abstracts zeroconf.Register for testing
 type ZeroconfFactoryInterface interface {
 	Register(serviceName, serviceType, domain string, port int, txt []string, ifaces []net.Interface) (ZeroconfServerInterface, error)
+	Browse(ctx context.Context, service, domain string, entries, removed chan<- *zeroconf.ServiceEntry, opts ...zeroconf.ClientOption) error
 }
 
 // DefaultZeroconfFactory implements ZeroconfFactoryInterface using real zeroconf
 type DefaultZeroconfFactory struct{}
 
 func (f *DefaultZeroconfFactory) Register(serviceName, serviceType, domain string, port int, txt []string, ifaces []net.Interface) (ZeroconfServerInterface, error) {
-	return zeroconf.Register(serviceName, serviceType, domain, port, txt, ifaces, zeroconf.TTL(120))
+	connFactory := zeroconfConnectionFactory{zeroconf.NewConnectionFactory()}
+	return zeroconf.Register(serviceName, serviceType, domain, port, txt, ifaces,
+		zeroconf.TTL(120), zeroconf.WithServerConnFactory(connFactory))
+}
+
+func (f *DefaultZeroconfFactory) Browse(ctx context.Context, service, domain string, entries, removed chan<- *zeroconf.ServiceEntry, opts ...zeroconf.ClientOption) error {
+	connFactory := zeroconfConnectionFactory{zeroconf.NewConnectionFactory()}
+	opts = append([]zeroconf.ClientOption{zeroconf.WithClientConnFactory(connFactory)}, opts...)
+	return zeroconf.Browse(ctx, service, domain, entries, removed, opts...)
+}
+
+type zeroconfConnectionFactory struct {
+	zeroconfapi.ConnectionFactory
+}
+
+func (f zeroconfConnectionFactory) CreateIPv4Conn(ifaces []net.Interface) (zeroconfapi.PacketConn, error) {
+	conn, err := f.ConnectionFactory.CreateIPv4Conn(ifaces)
+	if err != nil {
+		return nil, err
+	}
+	return zeroconfPacketConn{conn}, nil
+}
+
+func (f zeroconfConnectionFactory) CreateIPv6Conn(ifaces []net.Interface) (zeroconfapi.PacketConn, error) {
+	conn, err := f.ConnectionFactory.CreateIPv6Conn(ifaces)
+	if err != nil {
+		return nil, err
+	}
+	return zeroconfPacketConn{conn}, nil
+}
+
+type zeroconfPacketConn struct {
+	zeroconfapi.PacketConn
+}
+
+func (c zeroconfPacketConn) JoinGroup(iface *net.Interface, group net.Addr) error {
+	err := c.PacketConn.JoinGroup(iface, group)
+	// Linux can retain a socket's multicast membership when an interface
+	// disappears from zeroconf's inventory. Treat the retained membership
+	// as a successful join so zeroconf reactivates the interface.
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return nil
+	}
+	return err
 }
 
 type ZeroconfProvider struct {
@@ -241,13 +287,13 @@ func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.Mdns
 	// Get a thread-safe copy of interfaces
 	ifaces := z.getIfaces()
 	go func() {
-		_ = zeroconf.Browse(myCtx, shipZeroConfServiceType, shipZeroConfDomain, zcEntries, zcRemoved, zeroconf.SelectIfaces(ifaces))
+		_ = z.serverFactory.Browse(myCtx, shipZeroConfServiceType, shipZeroConfDomain, zcEntries, zcRemoved, zeroconf.SelectIfaces(ifaces))
 	}()
 
 	// Also browse for _shippairing._tcp services
 	if pairingMode == api.PairingModeListener || pairingMode == api.PairingModeBoth {
 		go func() {
-			_ = zeroconf.Browse(myCtx, shipPairingZeroConfServiceType, shipZeroConfDomain, zcPairingEntries, zcPairingRemoved, zeroconf.SelectIfaces(ifaces))
+			_ = z.serverFactory.Browse(myCtx, shipPairingZeroConfServiceType, shipZeroConfDomain, zcPairingEntries, zcPairingRemoved, zeroconf.SelectIfaces(ifaces))
 		}()
 	}
 
