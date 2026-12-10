@@ -14,11 +14,15 @@ func (c *ShipConnection) handshakeInit_cmiStateInitStart() {
 	case ShipRoleClient:
 		// CMI_STATE_CLIENT_SEND
 		c.setState(model.CmiStateClientSend, nil)
+		// An immediate response can arrive while the transport queues the write.
+		// Install its receiving state and timer first, so that response is handled
+		// and a later CMI timer cannot replace the next handshake phase's timer.
+		c.setState(model.CmiStateClientWait, nil)
+		c.setHandshakeTimer(timeoutTimerTypeWaitForReady, cmiTimeout)
 		if err := c.dataWriter.WriteMessageToWebsocketConnection(model.ShipInit); err != nil {
 			c.endHandshakeWithError(err)
-			return
 		}
-		c.setState(model.CmiStateClientWait, nil)
+		return
 	case ShipRoleServer:
 		c.setState(model.CmiStateServerWait, nil)
 	}
