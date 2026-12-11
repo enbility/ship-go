@@ -34,7 +34,7 @@ func (h *Hub) ReportMdnsEntries(entries map[string]*api.MdnsEntry, newEntries bo
 		// Check if the remote service is paired or queued for connection
 		service := h.ServiceForIdentifier(entry.Ski, "")
 		if service != nil {
-			if !h.IsRemoteServiceForSKIPaired(entry.Ski) && service.Trusted() {
+			if !service.Trusted() {
 				continue
 			}
 		} else {

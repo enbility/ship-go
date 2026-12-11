@@ -46,6 +46,10 @@ func (h *Hub) HandleConnectionClosed(connection api.ShipConnectionInterface, han
 	// Do not automatically reconnect if handshake failed and not already paired
 	remoteService := h.ServiceForIdentifier(connection.RemoteSKI(), "")
 	if remoteService == nil || (!handshakeCompleted && !remoteService.Trusted()) {
+		// drop the untrusted entry this connection created, so they do not pile up
+		if remoteService != nil && !h.isSkiConnected(remoteSki) {
+			h.removeUntrustedServiceEntry(remoteService)
+		}
 		// Convert SKI to ServiceIdentity for callback
 		disconnectedIdentity := api.SKIToServiceIdentity(connection.RemoteSKI())
 		h.hubReader.RemoteServiceDisconnected(disconnectedIdentity)
