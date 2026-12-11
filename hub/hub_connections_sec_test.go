@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -445,4 +446,36 @@ func TestVerifyServerCertificateHook(t *testing.T) {
 		err := verify(validCert.Certificate, nil)
 		assert.ErrorIs(t, err, errCertificateRejected)
 	})
+}
+
+// SHIP 10.2: the client presents the discovered path and never retries without it.
+func TestDialKeepsDiscoveredPath(t *testing.T) {
+	serverCert, serverSKI, _ := legitimateCertificate(t, "server")
+
+	var mu sync.Mutex
+	var paths []string
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		http.NotFound(w, r)
+	}))
+	server.TLS = &tls.Config{
+		Certificates: []tls.Certificate{serverCert},
+		ClientAuth:   tls.RequireAnyClientCert,
+		CipherSuites: cert.CipherSuites, // #nosec G402
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	require.NoError(t, err)
+
+	hub := newSecTestHub(t)
+	_, err = hub.establishWebSocketConnection(host, port, "/ship/", nil, newRemoteService(t, serverSKI, "", ""))
+	require.Error(t, err)
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"/ship/"}, paths)
 }
