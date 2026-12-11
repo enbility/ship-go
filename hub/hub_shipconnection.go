@@ -55,11 +55,10 @@ func (h *Hub) HandleConnectionClosed(connection api.ShipConnectionInterface, han
 	disconnectedIdentity := remoteService.ToServiceIdentity()
 	h.hubReader.RemoteServiceDisconnected(disconnectedIdentity)
 
-	// Cancel any announcement lifetime timer for this device for devZ
-	if h.pairingService != nil && h.pairingConfig != nil && (h.pairingConfig.Mode == api.PairingModeAnnouncer || h.pairingConfig.Mode == api.PairingModeBoth) {
-		if remoteService.ShipID() != "" {
-			h.announcementLifetimeTracker.CancelLifetimeTimer(remoteService.ShipID())
-		}
+	// Pairing spec §4.2 *1: the announcement lifetime needs an uninterrupted
+	// connection, whatever the pairing mode (announcing has no mode check).
+	if remoteService.ShipID() != "" {
+		h.announcementLifetimeTracker.CancelLifetimeTimer(remoteService.ShipID())
 	}
 
 	// Start replacement tracker for AddCu devices
