@@ -2001,6 +2001,28 @@ func (suite *QRAnnouncementTestSuite) TestMultipleAnnouncements() {
 // An announcement stopped while its connection is up, for example by the
 // application, must take its lifetime timer with it. Otherwise the timer fires
 // later and ends a new announcement to the same device.
+func (suite *QRAnnouncementTestSuite) TestUnregisterRemoteService_StopsAnnouncement() {
+	target := api.PairingTarget{
+		SKI:         "testtargetski",
+		Fingerprint: "test-fingerprint",
+		ShipID:      "test-target-ship-id",
+		Secret:      []byte("target-secret123"), // 16-byte secret
+	}
+
+	suite.Require().NoError(suite.hub.Start())
+
+	suite.mockMdnsInterface.MdnsInterface.EXPECT().RequestMdnsEntries().Maybe()
+	identity := api.NewServiceIdentity(target.SKI, target.Fingerprint, target.ShipID)
+	suite.hub.RegisterRemoteService(identity)
+	suite.Require().NoError(suite.hub.StartAnnouncementTo(target))
+
+	suite.mockHubReader.EXPECT().ServicePairingDetailUpdate(mock.Anything, mock.Anything).Return().Maybe()
+	suite.hub.UnregisterRemoteService(identity)
+
+	// Pairing spec §4.2: untrusting the target stops announcing to it immediately
+	assert.False(suite.T(), suite.hub.IsAnnouncingTo(target.ShipID))
+}
+
 func (suite *QRAnnouncementTestSuite) TestStopAnnouncementTo_CancelsLifetimeTimer() {
 	target := api.PairingTarget{
 		SKI:         "testtargetski",

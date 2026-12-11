@@ -195,6 +195,9 @@ func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
 		service.ConnectionStateDetail().SetState(api.ConnectionStateNone)
 		h.hubReader.ServicePairingDetailUpdate(identity, service.ConnectionStateDetail())
 		h.removeServiceEntry(service)
+		// Pairing spec §4.2: untrusting devA deletes its shippairing instance
+		// immediately; the only error is that none is announced.
+		_ = h.StopAnnouncementTo(shipID)
 		if isAddCu {
 			// Pairing spec §4.3 item 2.b / §10.4 *3: user removal of the
 			// trusted addCu device reactivates processing of addCu-requests
