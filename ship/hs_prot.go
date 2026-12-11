@@ -3,6 +3,7 @@ package ship
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 
 	"github.com/enbility/ship-go/api"
 	"github.com/enbility/ship-go/logging"
@@ -84,7 +85,17 @@ func (c *ShipConnection) handshakeProtocol_smeProtHStateServerListenConfirm(mess
 		return
 	}
 
-	if messageProtocolHandshake.MessageProtocolHandshake.HandshakeType != model.ProtocolHandshakeTypeTypeSelect {
+	// any other SME message unmarshals without error but carries no handshake type
+	if messageProtocolHandshake.MessageProtocolHandshake.HandshakeType == "" {
+		logging.Log().Debug("unexpected message, expected protocol handshake confirm")
+		c.abortProtocolHandshake(model.MessageProtocolHandshakeErrorErrorTypeUnexpectedMessage)
+		return
+	}
+
+	// SHIP 13.4.4.2.3: the confirm must be identical to the select sent before
+	selected := c.protocolHandshake()
+	selected.MessageProtocolHandshake.HandshakeType = model.ProtocolHandshakeTypeTypeSelect
+	if !reflect.DeepEqual(messageProtocolHandshake, selected) {
 		logging.Log().Debug("invalid protocol handshake response")
 		c.abortProtocolHandshake(model.MessageProtocolHandshakeErrorErrorTypeSelectionMismatch)
 		return

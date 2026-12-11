@@ -214,6 +214,48 @@ func (s *ProServerSuite) Test_ListenConfirm_Failures() {
 	assert.NotNil(s.T(), s.lastMessage())
 }
 
+// SHIP 13.4.4.2.3: a confirm that differs from the sent select is a selection mismatch
+func (s *ProServerSuite) Test_ListenConfirm_Mismatch() {
+	s.sut.setState(model.SmeProtHStateServerListenConfirm, nil)
+
+	protMsg := model.MessageProtocolHandshake{
+		MessageProtocolHandshake: model.MessageProtocolHandshakeType{
+			HandshakeType: model.ProtocolHandshakeTypeTypeSelect,
+			Version:       model.Version{Major: 1, Minor: 1},
+			Formats: model.MessageProtocolFormatsType{
+				Format: []model.MessageProtocolFormatType{model.MessageProtocolFormatTypeUTF8},
+			},
+		},
+	}
+
+	msg, err := s.sut.shipMessage(model.MsgTypeControl, protMsg)
+	assert.Nil(s.T(), err)
+
+	s.sut.handleState(false, msg)
+
+	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
+	assert.Equal(s.T(), model.MessageProtocolHandshakeErrorErrorTypeSelectionMismatch, s.lastProtocolError())
+}
+
+// SHIP 13.4.4.2.3: a message that is no protocol handshake message is an unexpected message
+func (s *ProServerSuite) Test_ListenConfirm_UnexpectedMessage() {
+	s.sut.setState(model.SmeProtHStateServerListenConfirm, nil)
+
+	pinState := model.ConnectionPinState{
+		ConnectionPinState: model.ConnectionPinStateType{
+			PinState: model.PinStateTypeNone,
+		},
+	}
+
+	msg, err := s.sut.shipMessage(model.MsgTypeControl, pinState)
+	assert.Nil(s.T(), err)
+
+	s.sut.handleState(false, msg)
+
+	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
+	assert.Equal(s.T(), model.MessageProtocolHandshakeErrorErrorTypeUnexpectedMessage, s.lastProtocolError())
+}
+
 // Test for JSON unmarshal error in handshakeProtocol_smeProtHStateServerListenProposal
 func (s *ProServerSuite) Test_ListenProposal_JSONError() {
 	s.sut.setState(model.SmeProtHStateServerListenProposal, nil)
