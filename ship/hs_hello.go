@@ -172,54 +172,12 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 		}
 
 		c.stopTimerSafe()
-
-		newDuration := receivedWaiting(*hello.Waiting)
-		duration := tHelloProlongThrInc
-		if newDuration >= duration {
-			// the duration has to be reduced
-			duration = newDuration - duration
-
-			// check if it is less than T_hello_prolong_min
-			if newDuration >= tHelloProlongMin {
-				c.setHandshakeTimer(timeoutTimerTypeSendProlongationRequest, duration)
-				return
-			}
-		}
-
-		if newDuration < tHelloProlongMin {
-			// SHIP protocol violation: waiting time below minimum threshold (1 second)
-			// Abort connection to prevent potential timing attacks and ensure protocol compliance
-			// This protects against malicious devices sending extremely short waiting times
-			// that could bypass prolongation mechanisms or cause race conditions
-			c.setAndHandleState(model.SmeHelloStateAbort)
-		}
+		c.handshakeHello_ReceivedWaiting(*hello.Waiting)
 
 	case model.ConnectionHelloPhaseTypePending:
 		if hello.Waiting != nil && hello.ProlongationRequest == nil {
 			c.stopTimerSafe()
-
-			newDuration := receivedWaiting(*hello.Waiting)
-			c.lastReceivedWaitingValue = newDuration
-			duration := tHelloProlongThrInc
-			if newDuration >= duration {
-				// the duration has to be reduced
-				duration = newDuration - duration
-
-				// check if it is less than T_hello_prolong_min
-				if newDuration >= tHelloProlongMin {
-					c.setHandshakeTimer(timeoutTimerTypeSendProlongationRequest, duration)
-					return
-				}
-			}
-
-			if newDuration < tHelloProlongMin {
-				// SHIP protocol violation: waiting time below minimum threshold (1 second)
-				// Abort connection to prevent potential timing attacks and ensure protocol compliance
-				// This protects against malicious devices sending extremely short waiting times
-				// that could bypass prolongation mechanisms or cause race conditions
-				c.setAndHandleState(model.SmeHelloStateAbort)
-			}
-
+			c.handshakeHello_ReceivedWaiting(*hello.Waiting)
 			return
 		}
 
@@ -242,10 +200,20 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 		// don't accept any other responses
 		logging.Log().Errorf("Unexpected connection hello phase: %s", hello.Phase)
 		c.setAndHandleState(model.SmeHelloStateAbort)
+	}
+}
+
+// handshakeHello_ReceivedWaiting applies SHIP 13.4.4.1.3 PENDING_LISTEN rules 2b and 3b: the
+// Send-Prolongation-Request-Timer runs T_hello_prolong_waiting_gap short of the received "waiting"
+func (c *ShipConnection) handshakeHello_ReceivedWaiting(waiting uint) {
+	duration := receivedWaiting(waiting)
+	c.lastReceivedWaitingValue = duration
+
+	if duration < tHelloProlongThrInc || duration-tHelloProlongWaitingGap < tHelloProlongMin {
 		return
 	}
 
-	c.handleState(false, nil)
+	c.setHandshakeTimer(timeoutTimerTypeSendProlongationRequest, duration-tHelloProlongWaitingGap)
 }
 
 // receivedWaiting converts a peer's "waiting" value. SHIP sets no maximum, so it is capped at the
@@ -282,8 +250,7 @@ func (c *ShipConnection) handshakeHello_PendingTimeout() {
 	}
 
 	if c.lastReceivedWaitingValue == 0 {
-		newValue := float64(getHelloInitTimeout().Milliseconds()) * 1.1
-		c.lastReceivedWaitingValue = time.Duration(newValue)
+		c.lastReceivedWaitingValue = getHelloInitTimeout() * 11 / 10
 	}
 	c.setHandshakeTimer(timeoutTimerTypeProlongRequestReply, c.lastReceivedWaitingValue)
 }
