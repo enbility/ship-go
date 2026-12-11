@@ -89,6 +89,26 @@ func (h *Hub) isDoubleConnectionRequest(r *http.Request) bool {
 	return h.isSkiConnected(util.NormalizeSKI(ski))
 }
 
+// isTrustedPeerRequest reports whether an incoming request presents the certificate of a trusted
+// service. Trusted peers bypass the connection limit so unauthenticated peers cannot lock them out.
+func (h *Hub) isTrustedPeerRequest(r *http.Request) bool {
+	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+		return false
+	}
+
+	ski, err := cert.SkiFromCertificate(r.TLS.PeerCertificates[0])
+	if err != nil {
+		return false
+	}
+	fingerprint, err := cert.FingerprintFromCertificate(r.TLS.PeerCertificates[0])
+	if err != nil {
+		return false
+	}
+
+	service := h.ServiceForIdentifier(ski, fingerprint)
+	return service != nil && service.Trusted()
+}
+
 // startWebsocketServer starts the SHIP websocket server
 func (h *Hub) startWebsocketServer() error {
 	addr := fmt.Sprintf(":%d", h.port)
@@ -128,12 +148,13 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A second connection from a SKI we are already connected to is exempt: it replaces
 	// the existing one rather than adding to the total, and SHIP 12.2.2 requires such a
 	// double connection to be resolved by SKI comparison, not rejected on capacity.
+	// Trusted peers are exempt as well, so unauthenticated peers cannot lock them out.
 	h.muxCon.RLock()
 	currentConnections := len(h.connections)
 	maxConnections := h.maxConnections
 	h.muxCon.RUnlock()
 
-	if currentConnections >= maxConnections && !h.isDoubleConnectionRequest(r) {
+	if currentConnections >= maxConnections && !h.isDoubleConnectionRequest(r) && !h.isTrustedPeerRequest(r) {
 		logging.Log().Debug("connection limit reached, rejecting new connection", currentConnections, maxConnections)
 		http.Error(w, "Connection limit reached", http.StatusServiceUnavailable)
 		return

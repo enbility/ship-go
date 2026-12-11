@@ -238,10 +238,7 @@ func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, host, port,
 		}()
 	}
 
-	// Check connection limit before initiating new connection
-	if err := h.validateConnectionLimit(); err != nil {
-		return err
-	}
+	// No connection limit check: only trusted peers are dialled, see ServeHTTP
 
 	logging.Log().Debugf("initiating connection to %s at %s:%s%s", remoteService.SKI(), host, port, path)
 

@@ -772,7 +772,7 @@ func TestConnectionLimit(t *testing.T) {
 		assert.NotContains(t, w.Body.String(), "Connection limit reached")
 	})
 
-	t.Run("reject_outgoing_when_limit_reached", func(t *testing.T) {
+	t.Run("allow_outgoing_when_limit_reached", func(t *testing.T) {
 		hub := setupTestHubForTimer(t)
 		hub.SetMaxConnections(2)
 
@@ -788,9 +788,9 @@ func TestConnectionLimit(t *testing.T) {
 		service, _ := api.NewServiceDetails("ski3", "", "")
 		err := hub.connectFoundService(service, "localhost", "9999", "/")
 
+		// only trusted peers are dialled, they are exempt from the limit
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "connection limit reached")
-		assert.Contains(t, err.Error(), "2/2")
+		assert.NotContains(t, err.Error(), "connection limit reached")
 	})
 
 	t.Run("allow_outgoing_when_under_limit", func(t *testing.T) {

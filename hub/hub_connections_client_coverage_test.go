@@ -1492,27 +1492,24 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_SkiAlreadyCon
 	assert.Contains(s.T(), err.Error(), "connection refused", "Should be connection refused error")
 }
 
-func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLimitExceeded() {
-	// Test connection limit enforcement
+func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLimitIgnored() {
+	// Only trusted peers are dialled, so the connection limit must not block them
 
-	// Setup - Create service
 	service, _ := api.NewServiceDetails(s.testSKI, s.testFingerprint, s.testShipID)
 	success := s.hub.addService(service)
 	require.True(s.T(), success, "Should add service")
 
-	// Setup - Fill connection limit
 	s.hub.maxConnections = 1
 	mockConn := mocks.NewShipConnectionInterface(s.T())
 	mockConn.EXPECT().RemoteSKI().Return("existingski").Maybe()
 	mockConn.EXPECT().CloseConnection(mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
 	s.hub.connections["existingski"] = mockConn
 
-	// Act
-	err := s.hub.connectFoundService(service, "localhost", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
 
-	// Assert - Should return error for connection limit exceeded
-	assert.Error(s.T(), err, "Should return error when connection limit exceeded")
-	assert.Contains(s.T(), err.Error(), "connection limit reached", "Error should mention connection limit")
+	// Fails at the WebSocket level, not at the limit
+	assert.Error(s.T(), err)
+	assert.NotContains(s.T(), err.Error(), "connection limit")
 }
 
 func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_InvalidHostPort() {
@@ -1926,47 +1923,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_CertificateVa
 	// Certificate validation with service.SKI() and service.Fingerprint() parameters
 }
 
-// Connection Limit Enforcement Tests (4 test cases)
-
-func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLimitZero() {
-	// Test behavior with zero connection limit
-
-	// Setup - Set zero connection limit
-	s.hub.maxConnections = 0
-
-	service, _ := api.NewServiceDetails(s.testSKI, s.testFingerprint, s.testShipID)
-	success := s.hub.addService(service)
-	require.True(s.T(), success, "Should add service")
-
-	// Act
-	err := s.hub.connectFoundService(service, "localhost", "19999", "/ship")
-
-	// Assert - Should return error for zero limit
-	assert.Error(s.T(), err, "Should return error when connection limit is zero")
-	assert.Contains(s.T(), err.Error(), "connection limit reached", "Error should mention connection limit")
-}
-
-func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLimitAtLimit() {
-	// Test behavior when exactly at connection limit
-
-	// Setup - Set limit to 1 and add 1 connection
-	s.hub.maxConnections = 1
-	mockConn := mocks.NewShipConnectionInterface(s.T())
-	mockConn.EXPECT().RemoteSKI().Return("existingski").Maybe()
-	mockConn.EXPECT().CloseConnection(mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
-	s.hub.connections["existingski"] = mockConn
-
-	service, _ := api.NewServiceDetails(s.testSKI, s.testFingerprint, s.testShipID)
-	success := s.hub.addService(service)
-	require.True(s.T(), success, "Should add service")
-
-	// Act
-	err := s.hub.connectFoundService(service, "localhost", "19999", "/ship")
-
-	// Assert - Should return error for limit reached
-	assert.Error(s.T(), err, "Should return error when at connection limit")
-	assert.Contains(s.T(), err.Error(), "connection limit reached (1/1)", "Error should show correct limit")
-}
+// Connection Limit Tests
 
 func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLimitUnderLimit() {
 	// Test behavior when under connection limit
@@ -1984,74 +1941,6 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLim
 	// Assert - Should fail at WebSocket level, not limit check
 	assert.Error(s.T(), err, "Should fail during WebSocket establishment")
 	assert.NotContains(s.T(), err.Error(), "connection limit", "Error should not mention connection limit")
-}
-
-func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLimitValidation() {
-	// Test connection limit validation logic
-
-	testCases := []struct {
-		name             string
-		maxConnections   int
-		existingConns    int
-		expectLimitError bool
-	}{
-		{
-			name:             "under_limit",
-			maxConnections:   10,
-			existingConns:    5,
-			expectLimitError: false,
-		},
-		{
-			name:             "at_limit",
-			maxConnections:   3,
-			existingConns:    3,
-			expectLimitError: true,
-		},
-		{
-			name:             "over_limit",
-			maxConnections:   2,
-			existingConns:    5,
-			expectLimitError: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		s.Run(tc.name, func() {
-			// Setup hub with specific limits
-			s.hub.maxConnections = tc.maxConnections
-
-			// Clear existing connections and services for clean test
-			s.hub.connections = make(map[string]api.ShipConnectionInterface)
-			s.hub.remoteServices = make([]*api.ServiceDetails, 0)
-
-			// Add existing connections
-			for i := 0; i < tc.existingConns; i++ {
-				mockConn := mocks.NewShipConnectionInterface(s.T())
-				mockConn.EXPECT().RemoteSKI().Return(fmt.Sprintf("existingski%d", i)).Maybe()
-				mockConn.EXPECT().CloseConnection(mock.Anything, mock.Anything, mock.Anything).Return().Maybe()
-				s.hub.connections[fmt.Sprintf("existingski%d", i)] = mockConn
-			}
-
-			// Use unique SKI for each test case to avoid conflicts
-			testSKI := fmt.Sprintf("%s%s", s.testSKI, tc.name)
-			service, _ := api.NewServiceDetails(testSKI, s.testFingerprint, s.testShipID)
-			success := s.hub.addService(service)
-			require.True(s.T(), success, "Should add service")
-
-			// Act
-			err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
-
-			// Assert
-			if tc.expectLimitError {
-				assert.Error(s.T(), err, "Should return connection limit error")
-				assert.Contains(s.T(), err.Error(), "connection limit reached", "Should be connection limit error")
-			} else {
-				// Should fail at WebSocket level, not limit
-				assert.Error(s.T(), err, "Should fail at WebSocket level")
-				assert.NotContains(s.T(), err.Error(), "connection limit", "Should not be connection limit error")
-			}
-		})
-	}
 }
 
 // Double Connection Handling Tests (5 test cases)
