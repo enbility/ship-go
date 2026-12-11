@@ -148,6 +148,11 @@ func (c *ShipConnection) handleState(timeout bool, message []byte) {
 		c.handleState(timeout, message)
 
 	case model.SmeHelloStateReadyInit:
+		// SHIP 13.4.4.1.3: messages received here are subject of READY_LISTEN
+		if message != nil {
+			c.handshakeHello_ReadyListen(timeout, message)
+			return
+		}
 		c.handshakeHello_Init()
 
 	case model.SmeHelloStateReadyListen:

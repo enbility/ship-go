@@ -37,7 +37,6 @@ func (c *ShipConnection) ApproveIfPending() bool {
 
 	// Update state while holding lock
 	c.smeState = model.SmeHelloStateReadyInit
-	readyReceived := c.helloReadyReceived
 	c.mux.Unlock()
 
 	// Now handle state transitions without lock to avoid deadlock. SME_HELLO_STATE_READY_INIT
@@ -53,7 +52,12 @@ func (c *ShipConnection) ApproveIfPending() bool {
 	}
 
 	// SHIP 13.4.4.1.3: HELLO_OK only if the peer already sent ready, otherwise wait for it in
-	// SME_HELLO_STATE_READY_LISTEN
+	// SME_HELLO_STATE_READY_LISTEN. A ready recorded once READY_LISTEN is set enters HELLO_OK
+	// on the read loop instead, see recordHelloReady.
+	c.mux.Lock()
+	readyReceived := c.helloReadyReceived
+	c.mux.Unlock()
+
 	if readyReceived {
 		c.setAndHandleState(model.SmeHelloStateOk)
 	}

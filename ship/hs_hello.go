@@ -37,6 +37,11 @@ func (c *ShipConnection) handshakeHello_ReadyListen(timeout bool, message []byte
 
 	switch hello.Phase {
 	case model.ConnectionHelloPhaseTypeReady:
+		// approval is still sending its own ready and enters HELLO_OK afterwards
+		if c.recordHelloReady() == model.SmeHelloStateReadyInit {
+			return
+		}
+
 		// HELLO_OK
 		c.setState(model.SmeHelloStateOk, nil)
 
@@ -85,6 +90,20 @@ func (c *ShipConnection) handshakeHello_ProlongationRequest(phase model.Connecti
 	if err := c.handshakeHelloSend(phase, remaining, false); err != nil {
 		c.endHandshakeWithError(err)
 	}
+}
+
+// recordHelloReady records the peer's ready for ApproveIfPending, which reads it once it has
+// set READY_LISTEN. In any later state the caller handles the ready itself, so exactly one of
+// them enters HELLO_OK. Returns the state the ready was received in.
+func (c *ShipConnection) recordHelloReady() model.ShipMessageExchangeState {
+	c.mux.Lock()
+	defer c.mux.Unlock()
+
+	if c.smeState == model.SmeHelloStatePendingListen || c.smeState == model.SmeHelloStateReadyInit {
+		c.helloReadyReceived = true
+	}
+
+	return c.smeState
 }
 
 // acceptProlongationRequest decides an incoming prolongation request.
@@ -168,12 +187,13 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 			return
 		}
 
-		c.mux.Lock()
-		c.helloReadyReceived = true
-		c.mux.Unlock()
-
 		c.stopTimerSafe()
 		c.handshakeHello_ReceivedWaiting(*hello.Waiting)
+
+		// approval may have reached READY_LISTEN after this message was dispatched
+		if c.recordHelloReady() == model.SmeHelloStateReadyListen {
+			c.setAndHandleState(model.SmeHelloStateOk)
+		}
 
 	case model.ConnectionHelloPhaseTypePending:
 		// the Wait-For-Ready-Timer keeps running
