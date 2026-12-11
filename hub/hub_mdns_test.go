@@ -1,14 +1,19 @@
 package hub
 
 import (
+	"crypto/x509"
 	"net"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/enbility/ship-go/api"
+	"github.com/enbility/ship-go/cert"
 	"github.com/enbility/ship-go/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 // newMdnsTestHub builds a Hub with the state ReportMdnsEntries touches.
@@ -239,12 +244,16 @@ func TestReportMdnsEntries_ShipIDCheck_Valid(t *testing.T) {
 
 	hub.ReportMdnsEntries(entries, true)
 
-	// Assert the service now that it has the SKI
-	if service.SKI() != ski {
-		t.Errorf("Expected ski %s trusted and amended to the trust.. Got %s", ski, service.SKI())
-	}
+	// The announced SKI is not stored before the certificate was verified, but a dial is scheduled for it
+	assert.Empty(t, service.SKI())
+	hub.muxTimers.Lock()
+	_, armed := hub.connectionDelayTimers[ski]
+	hub.muxTimers.Unlock()
+	assert.True(t, armed, "connection attempt for the announced SKI")
+	hub.cancelConnectionDelayTimer(ski)
 
-	// Step 2: try again with existing SKI but mDNS reports a different value
+	// Step 2: try again with existing SKI (stored by a verified connection) but mDNS reports a different value
+	service.SetSKI(ski)
 	ski = "0123456789abcdef0123456789abcdefffffffff"
 	ski2 := "0123456789abcdef0123456789abcde000000000"
 	entries = map[string]*api.MdnsEntry{
@@ -533,3 +542,55 @@ func TestReportMdnsEntries_CleanupWithNoPreviousEntries(t *testing.T) {
 }
 
 // Create tests the cover ReportMdnsEntries implementation
+
+// A spoofed record with a paired device's SHIP ID must not store its SKI (enbility/ship-go#83)
+func TestReportMdnsEntries_SpoofedShipIDDoesNotStoreSKI(t *testing.T) {
+	mockMdns := mocks.NewMdnsInterface(t)
+	hub := newMdnsTestHub(mockMdns)
+	mockHubReader := mocks.NewHubReaderInterface(t)
+	mockHubReader.EXPECT().VisibleRemoteMdnsServicesUpdated(mock.Anything).Maybe()
+	hub.hubReader = mockHubReader
+
+	fingerprint := strings.Repeat("AB", 32)
+	service, err := api.NewServiceDetails("", fingerprint, "real-ship")
+	assert.NoError(t, err)
+	service.SetTrusted(true)
+	service.SetPairingType(api.PairingTypeAddCu)
+	hub.remoteServices = append(hub.remoteServices, service)
+
+	attackerSKI := "9999999999999999999999999999999999999999"
+	hub.ReportMdnsEntries(map[string]*api.MdnsEntry{attackerSKI: {Ski: attackerSKI, Identifier: "real-ship", Path: "/ship/", Host: "x", Port: 1}}, true)
+	hub.cancelConnectionDelayTimer(attackerSKI)
+	assert.Empty(t, service.SKI())
+
+	// the real device still merges into the trusted entry
+	realDevice, err := api.NewServiceDetails("1111111111111111111111111111111111111111", fingerprint, "")
+	assert.NoError(t, err)
+	merged, err := hub.mergeOrAddService(realDevice)
+	assert.NoError(t, err)
+	assert.Same(t, service, merged)
+}
+
+// A paired addCu device without SKI is dialled via its mDNS record; its SKI is stored once the fingerprint matched
+func TestReportMdnsEntries_AddCuStoresSKIAfterVerifiedDial(t *testing.T) {
+	dutCert, toolCert := certsBySkiOrder(t)
+	log := newDcEventLog()
+	tool := newTestTool(t, log, toolCert, policyPassive)
+	dut := newDUT(t, dutCert)
+
+	x, err := x509.ParseCertificate(toolCert.Certificate[0])
+	require.NoError(t, err)
+	fingerprint, err := cert.FingerprintFromCertificate(x)
+	require.NoError(t, err)
+	dut.RegisterRemoteService(api.ServiceIdentity{Fingerprint: fingerprint, ShipID: "tool-ship", PairingType: api.PairingTypeAddCu})
+	service := dut.serviceForTrustedShipID("tool-ship")
+	require.NotNil(t, service)
+
+	host, port := tool.address()
+	portNum, err := strconv.Atoi(port)
+	require.NoError(t, err)
+	dut.ReportMdnsEntries(map[string]*api.MdnsEntry{tool.ski: {Ski: tool.ski, Identifier: "tool-ship", Path: "/ship/", Host: host, Port: portNum}}, true)
+
+	log.waitFor(t, evAUpgraded, 15*time.Second)
+	assert.Eventually(t, func() bool { return service.SKI() == tool.ski }, 5*time.Second, 50*time.Millisecond)
+}

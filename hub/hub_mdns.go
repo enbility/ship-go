@@ -58,18 +58,8 @@ func (h *Hub) ReportMdnsEntries(entries map[string]*api.MdnsEntry, newEntries bo
 			if !cert.IsFingerprintFormatValid(service.Fingerprint()) {
 				continue
 			}
-			// Fingerprint is valid, add the found SKI in our trust,
-			// given that the fingerprint will be validated on handshake process
-			service.SetSKI(entry.Ski)
-			// Fold any other entry that now matches by the discovered SKI
-			// (typically an untrusted SKI+FP entry from a prior rejected
-			// incoming connection).
-			if merged, err := h.mergeOrAddService(service); err == nil {
-				service = merged
-			} else {
-				logging.Log().Error("mDNS: identifier conflict during merge",
-					"ski", entry.Ski, "shipID", entry.Identifier, "error", err)
-			}
+			// Do not store the announced SKI: anyone can announce this SHIP ID. The dial
+			// stores it once the certificate matched the fingerprint (Pairing Service 10.2).
 		}
 
 		service.SetAutoAccept(entry.Register)
@@ -141,4 +131,20 @@ func (h *Hub) cleanupRemovedMdnsEntries(currentEntries map[string]*api.MdnsEntry
 			h.removeConnectionAttemptCounter(prevEntry.Ski)
 		}
 	}
+}
+
+// serviceForMdnsEntry returns the service to dial for a discovered SKI: the entry with that SKI,
+// or else the trusted entry without SKI whose SHIP ID the record announces.
+func (h *Hub) serviceForMdnsEntry(ski string, entry *api.MdnsEntry) *api.ServiceDetails {
+	if service := h.ServiceForIdentifier(ski, ""); service != nil {
+		return service
+	}
+	if entry == nil || entry.Identifier == "" {
+		return nil
+	}
+	service := h.serviceForTrustedShipID(entry.Identifier)
+	if service == nil || service.SKI() != "" {
+		return nil
+	}
+	return service
 }
