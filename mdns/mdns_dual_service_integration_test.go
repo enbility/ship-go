@@ -45,7 +45,7 @@ func (s *DualServiceIntegrationSuite) SetupTest() {
 	s.sut = NewMDNS("integration-test", "brand", "model", "EnergyManagementSystem",
 		"integration-12345",
 		nil,
-		"integrationski"+s.T().Name(), "integration-service",
+		"integrationski", "integration-service",
 		4729, nil, MdnsProviderSelectionTestSetup)
 
 	s.sut.SetMdnsProvider(s.mockProvider)

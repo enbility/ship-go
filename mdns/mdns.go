@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/enbility/go-avahi"
 	"github.com/enbility/ship-go/api"
@@ -148,6 +149,10 @@ type MdnsManager struct {
 func shortenString(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
+	}
+	// cut on a rune boundary so the value stays valid UTF-8
+	for maxLen > 0 && !utf8.RuneStart(s[maxLen]) {
+		maxLen--
 	}
 	return s[:maxLen]
 }
@@ -708,6 +713,13 @@ func (m *MdnsManager) AnnounceMdnsEntry() error {
 	if m.port <= 0 || m.port > 65535 {
 		return fmt.Errorf("cannot announce mDNS entry: invalid port %d", m.port)
 	}
+	// SHIP 7.1 and 7.3.2
+	if len(m.serviceName) > 63 {
+		return fmt.Errorf("cannot announce mDNS entry: service name exceeds 63 bytes: %s", m.serviceName)
+	}
+	if len(m.identifier) > 63 {
+		return fmt.Errorf("cannot announce mDNS entry: identifier exceeds 63 bytes: %s", m.identifier)
+	}
 
 	serviceIdentifier := m.identifier
 
@@ -730,6 +742,15 @@ func (m *MdnsManager) AnnounceMdnsEntry() error {
 	categories := m.deviceCategoriesString(m.deviceCategories)
 	if len(categories) > 0 {
 		txt = append(txt, "cat="+categories)
+	}
+
+	// each TXT string is prefixed by its length byte
+	var txtLen int
+	for _, s := range txt {
+		txtLen += 1 + len(s)
+	}
+	if txtLen > 400 {
+		return fmt.Errorf("cannot announce mDNS entry: TXT record exceeds 400 bytes: %d", txtLen)
 	}
 
 	logging.Log().Debug("mdns: announce")
