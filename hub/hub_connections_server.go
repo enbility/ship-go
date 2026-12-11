@@ -105,6 +105,10 @@ func (h *Hub) startWebsocketServer() error {
 			VerifyPeerCertificate:  h.verifyPeerCertificate,
 			MinVersion:             tls.VersionTLS12, // SHIP 9: Mandatory TLS version
 			SessionTicketsDisabled: true,             // SHIP 9.6: Disable session resumption to prevent bypassing VerifyPeerCertificate
+
+			// SHIP 9 / 9.1: TLS 1.2 only, and secp256r1 is the only SHIP curve crypto/tls offers
+			MaxVersion:       tls.VersionTLS12,
+			CurvePreferences: []tls.CurveID{tls.CurveP256},
 		},
 	}
 

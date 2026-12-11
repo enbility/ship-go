@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -444,5 +445,49 @@ func TestVerifyServerCertificateHook(t *testing.T) {
 
 		err := verify(validCert.Certificate, nil)
 		assert.ErrorIs(t, err, errCertificateRejected)
+	})
+}
+
+// SHIP 9 / 9.1: both roles negotiate TLS 1.2 with secp256r1, also with a peer that offers TLS 1.3.
+func TestTLS12WithP256(t *testing.T) {
+	t.Run("client", func(t *testing.T) {
+		serverCert, serverSKI, _ := legitimateCertificate(t, "server")
+
+		var state atomic.Pointer[tls.ConnectionState]
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			state.Store(r.TLS)
+		}))
+		server.TLS = &tls.Config{
+			Certificates: []tls.Certificate{serverCert},
+			ClientAuth:   tls.RequireAnyClientCert,
+		}
+		server.StartTLS()
+		t.Cleanup(server.Close)
+
+		host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+		require.NoError(t, err)
+
+		hub := newSecTestHub(t)
+		_, _ = hub.establishWebSocketConnection(host, port, "/ship/", nil, newRemoteService(t, serverSKI, "", ""))
+
+		require.NotNil(t, state.Load())
+		assert.Equal(t, uint16(tls.VersionTLS12), state.Load().Version)
+		assert.Equal(t, tls.CurveP256, state.Load().CurveID)
+	})
+
+	t.Run("server", func(t *testing.T) {
+		serverCert, _, _ := legitimateCertificate(t, "server")
+		server := newDUT(t, serverCert)
+		clientCert, _, _ := legitimateCertificate(t, "client")
+
+		conn, err := tls.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(server.port)), &tls.Config{
+			Certificates:       []tls.Certificate{clientCert},
+			InsecureSkipVerify: true, // #nosec G402
+		})
+		require.NoError(t, err)
+		defer conn.Close()
+
+		assert.Equal(t, uint16(tls.VersionTLS12), conn.ConnectionState().Version)
+		assert.Equal(t, tls.CurveP256, conn.ConnectionState().CurveID)
 	})
 }
