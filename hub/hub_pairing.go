@@ -456,23 +456,6 @@ func (h *Hub) StartAnnouncementTo(target api.PairingTarget) error {
 		startTime: time.Now(),
 	}
 
-	// Enable the announcer with the target's secret
-	concreteAnnouncer, ok := announcer.(*pairing.PairingAnnouncer)
-	if !ok {
-		return fmt.Errorf("failed to cast announcer to concrete type")
-	}
-
-	// Configure announcer with target's secret
-	pairingConfig := &pairing.PairingConfiguration{
-		Mode:    pairing.PairingModeAnnouncer,
-		Secret:  target.Secret,
-		Enabled: true,
-	}
-
-	if err := concreteAnnouncer.EnablePairingService(pairingConfig); err != nil {
-		return fmt.Errorf("failed to enable announcer: %w", err)
-	}
-
 	// Start the announcement - this starts the mDNS announcement and returns immediately
 	// The announcement will remain active until explicitly stopped
 	if err := announcer.Announce(target); err != nil {

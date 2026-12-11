@@ -176,6 +176,17 @@ func (p *PairingAnnouncer) AnnounceToDevice(target api.PairingTarget) error {
 
 // Announce announces pairing request to target device (implements PairingAnnouncerInterface)
 func (p *PairingAnnouncer) Announce(target api.PairingTarget) error {
+	// The interface carries devA's secret in target; callers cannot reach EnablePairingService.
+	if len(target.Secret) > 0 {
+		if err := p.EnablePairingService(&PairingConfiguration{
+			Mode:    PairingModeAnnouncer,
+			Secret:  target.Secret,
+			Enabled: true,
+		}); err != nil {
+			return err
+		}
+	}
+
 	return p.AnnounceToDevice(target)
 }
 
