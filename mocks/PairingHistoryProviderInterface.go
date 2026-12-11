@@ -92,10 +92,78 @@ func (_c *PairingHistoryProviderInterface_HasSeenDigest_Call) RunAndReturn(run f
 	return _c
 }
 
+// ForgetPairing provides a mock function for the type PairingHistoryProviderInterface
+func (_mock *PairingHistoryProviderInterface) ForgetPairing(alg string, digest string) error {
+	ret := _mock.Called(alg, digest)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ForgetPairing")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(string, string) error); ok {
+		r0 = returnFunc(alg, digest)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// PairingHistoryProviderInterface_ForgetPairing_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ForgetPairing'
+type PairingHistoryProviderInterface_ForgetPairing_Call struct {
+	*mock.Call
+}
+
+// ForgetPairing is a helper method to define mock.On call
+//   - alg string
+//   - digest string
+func (_e *PairingHistoryProviderInterface_Expecter) ForgetPairing(alg interface{}, digest interface{}) *PairingHistoryProviderInterface_ForgetPairing_Call {
+	return &PairingHistoryProviderInterface_ForgetPairing_Call{Call: _e.mock.On("ForgetPairing", alg, digest)}
+}
+
+func (_c *PairingHistoryProviderInterface_ForgetPairing_Call) Run(run func(alg string, digest string)) *PairingHistoryProviderInterface_ForgetPairing_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *PairingHistoryProviderInterface_ForgetPairing_Call) Return(err error) *PairingHistoryProviderInterface_ForgetPairing_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *PairingHistoryProviderInterface_ForgetPairing_Call) RunAndReturn(run func(alg string, digest string) error) *PairingHistoryProviderInterface_ForgetPairing_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RecordPairing provides a mock function for the type PairingHistoryProviderInterface
-func (_mock *PairingHistoryProviderInterface) RecordPairing(alg string, digest string) {
-	_mock.Called(alg, digest)
-	return
+func (_mock *PairingHistoryProviderInterface) RecordPairing(alg string, digest string) error {
+	ret := _mock.Called(alg, digest)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RecordPairing")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(string, string) error); ok {
+		r0 = returnFunc(alg, digest)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
 }
 
 // PairingHistoryProviderInterface_RecordPairing_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RecordPairing'
@@ -128,12 +196,12 @@ func (_c *PairingHistoryProviderInterface_RecordPairing_Call) Run(run func(alg s
 	return _c
 }
 
-func (_c *PairingHistoryProviderInterface_RecordPairing_Call) Return() *PairingHistoryProviderInterface_RecordPairing_Call {
-	_c.Call.Return()
+func (_c *PairingHistoryProviderInterface_RecordPairing_Call) Return(err error) *PairingHistoryProviderInterface_RecordPairing_Call {
+	_c.Call.Return(err)
 	return _c
 }
 
-func (_c *PairingHistoryProviderInterface_RecordPairing_Call) RunAndReturn(run func(alg string, digest string)) *PairingHistoryProviderInterface_RecordPairing_Call {
-	_c.Run(run)
+func (_c *PairingHistoryProviderInterface_RecordPairing_Call) RunAndReturn(run func(alg string, digest string) error) *PairingHistoryProviderInterface_RecordPairing_Call {
+	_c.Call.Return(run)
 	return _c
 }

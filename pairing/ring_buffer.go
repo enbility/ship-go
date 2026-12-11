@@ -39,9 +39,16 @@ type PairingHistoryProviderInterface interface {
 	//   - alg: The HMAC algorithm used (typically "hmacSha256")
 	//   - digest: The hex-encoded HMAC digest from the successful pairing
 	//
+	// Returns an error if the digest could not be stored persistently; the
+	// pairing must then not be accepted.
+	//
 	// Implementation note: Applications should implement ring buffer behavior
 	// to limit memory usage while maintaining sufficient history for security
-	RecordPairing(alg, digest string)
+	RecordPairing(alg, digest string) error
+
+	// ForgetPairing reverts the most recent RecordPairing for this digest, used
+	// when the pairing was not accepted after all (e.g. the hub did not trust the device).
+	ForgetPairing(alg, digest string) error
 }
 
 // RingBufferHistoryProvider implements bounded ring buffer per SHIP spec section 11
@@ -50,7 +57,8 @@ type RingBufferHistoryProvider struct {
 	persistence api.RingBufferPersistence // Storage interface
 	entries     []api.DigestEntry
 	maxSize     int
-	next        int // Next index to write (SHIP spec terminology)
+	next        int             // Next index to write (SHIP spec terminology)
+	replaced    api.DigestEntry // Entry overwritten by the last RecordPairing
 	mux         sync.RWMutex
 }
 
@@ -172,9 +180,11 @@ func (r *RingBufferHistoryProvider) HasSeenDigest(alg, digest string) bool {
 }
 
 // RecordPairing records successful pairing in ring buffer (implements PairingHistoryProviderInterface)
-func (r *RingBufferHistoryProvider) RecordPairing(alg, digest string) {
+func (r *RingBufferHistoryProvider) RecordPairing(alg, digest string) error {
 	r.mux.Lock()
 	defer r.mux.Unlock()
+
+	prevEntry, prevNext := r.entries[r.next], r.next
 
 	// Add entry at current "next" position per SHIP spec section 11.3
 	r.entries[r.next] = api.DigestEntry{
@@ -189,13 +199,36 @@ func (r *RingBufferHistoryProvider) RecordPairing(alg, digest string) {
 		r.next = 0
 	}
 
-	// Save to persistence (ignore errors to maintain availability)
-	// The pairing succeeds even if persistence fails
+	// Section 11.3 requires persistent storage; an unsaved entry would be lost on restart and allow a replay
 	if err := r.saveToPersistence(); err != nil {
-		// TODO: Add logging when logging interface is available
-		// For now, continue operation - replay protection still works in memory
-		_ = err
+		r.entries[prevNext], r.next = prevEntry, prevNext
+		return fmt.Errorf("%w: %w", api.ErrHistoryProviderFailed, err)
 	}
+	r.replaced = prevEntry
+
+	return nil
+}
+
+// ForgetPairing reverts the most recent RecordPairing (implements PairingHistoryProviderInterface)
+func (r *RingBufferHistoryProvider) ForgetPairing(alg, digest string) error {
+	r.mux.Lock()
+	defer r.mux.Unlock()
+
+	current := (r.next + r.maxSize - 1) % r.maxSize
+	recorded := r.entries[current]
+	if recorded.Algorithm != alg || recorded.Digest != digest {
+		return nil
+	}
+
+	r.entries[current], r.next = r.replaced, current
+
+	if err := r.saveToPersistence(); err != nil {
+		r.entries[current], r.next = recorded, (current+1)%r.maxSize
+		return fmt.Errorf("%w: %w", api.ErrHistoryProviderFailed, err)
+	}
+	r.replaced = api.DigestEntry{}
+
+	return nil
 }
 
 // GetCurrentEntry returns the most recently trusted device per SHIP spec section 11.4

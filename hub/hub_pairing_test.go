@@ -3402,3 +3402,16 @@ func (suite *HubPairingCompositionTestSuite) TestInitializePairingServiceWithCon
 	assert.Error(suite.T(), err)
 	assert.Contains(suite.T(), err.Error(), "mDNS interface does not support pairing operations")
 }
+
+func (suite *EnablePairingListenerTestSuite) TestOnPairingSuccess_ReportsRejection() {
+	z1, err := api.NewServiceDetails("z1ski", "AABBCCDD00112233", "z1-ship")
+	suite.Require().NoError(err)
+	z1.SetPairingType(api.PairingTypeAddCu)
+	z1.SetTrusted(true)
+	suite.sut.remoteServices = append(suite.sut.remoteServices, z1)
+	suite.sut.addCuReplacementTracker.StartTimer("z1-ship", func(string) {})
+
+	// The replacement window is still active, so the hub must not trust devZ2 and must say so
+	suite.Error(suite.sut.OnPairingSuccess("z2-ship", "1122334455667788"))
+	suite.Nil(suite.sut.serviceForTrustedShipID("z2-ship"))
+}

@@ -159,9 +159,9 @@ func (suite *IntegrationTestSuite) TestCompleteAnnouncerListenerFlow() {
 	expectedDigestBytes, _ := hexToBytes(announcementTXT.Digest)
 	suite.mockCrypto.EXPECT().ValidateDigest(suite.sharedSecret, mock.AnythingOfType("api.HMACParams"), expectedDigestBytes).Return(nil).Once()
 	suite.mockHistoryA.EXPECT().HasSeenDigest(api.AlgorithmHMACSHA256, announcementTXT.Digest).Return(false).Once()
-	suite.mockHistoryA.EXPECT().RecordPairing(api.AlgorithmHMACSHA256, announcementTXT.Digest).Return().Once()
+	suite.mockHistoryA.EXPECT().RecordPairing(api.AlgorithmHMACSHA256, announcementTXT.Digest).Return(nil).Once()
 	// Note: ShouldAutoTrust removed - SHIP Pairing Service is autonomous
-	suite.mockHubA.EXPECT().OnPairingSuccess(suite.devZService.ShipID(), announcementTXT.TrustPar).Return().Once()
+	suite.mockHubA.EXPECT().OnPairingSuccess(suite.devZService.ShipID(), announcementTXT.TrustPar).Return(nil).Once()
 
 	// devA processes the announcement
 	result := suite.listener.handleMdnsDiscovery(announcementTXT)
@@ -216,9 +216,9 @@ func (suite *IntegrationTestSuite) TestReplayAttackPrevention() {
 	// First attempt - should succeed
 	suite.mockCrypto.EXPECT().ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).Return(nil).Once()
 	suite.mockHistoryA.EXPECT().HasSeenDigest(announcement.Alg, announcement.Digest).Return(false).Once() // Not seen before
-	suite.mockHistoryA.EXPECT().RecordPairing(announcement.Alg, announcement.Digest).Return().Once()
+	suite.mockHistoryA.EXPECT().RecordPairing(announcement.Alg, announcement.Digest).Return(nil).Once()
 	// Note: ShouldAutoTrust removed - SHIP Pairing Service is autonomous
-	suite.mockHubA.EXPECT().OnPairingSuccess(announcement.TrustId, announcement.TrustPar).Return().Once()
+	suite.mockHubA.EXPECT().OnPairingSuccess(announcement.TrustId, announcement.TrustPar).Return(nil).Once()
 
 	result := suite.listener.handleMdnsDiscovery(announcement)
 	assert.False(suite.T(), result, "first attempt should succeed and stop listener")

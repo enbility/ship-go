@@ -87,10 +87,10 @@ func (suite *AutonomousListenerTestSuite) TestAutonomousAcceptance_ValidHMAC() {
 	suite.mockHistory.EXPECT().HasSeenDigest(api.AlgorithmHMACSHA256, txtRecord.Digest).Return(false).Once()
 
 	// Mock successful pairing recording
-	suite.mockHistory.EXPECT().RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).Return().Once()
+	suite.mockHistory.EXPECT().RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).Return(nil).Once()
 
 	// Mock trust establishment (NO ShouldAutoTrust check!)
-	suite.mockHub.EXPECT().OnPairingSuccess(txtRecord.TrustId, txtRecord.TrustPar).Return().Once()
+	suite.mockHub.EXPECT().OnPairingSuccess(txtRecord.TrustId, txtRecord.TrustPar).Return(nil).Once()
 
 	// Mock notification (notification only, not decision)
 
@@ -135,11 +135,11 @@ func (suite *AutonomousListenerTestSuite) TestAutonomousAcceptance_IndependentOf
 	// Mock successful validation
 	suite.mockCrypto.EXPECT().ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).Return(nil).Once()
 	suite.mockHistory.EXPECT().HasSeenDigest(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(false).Once()
-	suite.mockHistory.EXPECT().RecordPairing(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return().Once()
+	suite.mockHistory.EXPECT().RecordPairing(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(nil).Once()
 
 	// Should NOT call ShouldAutoTrust (autonomous behavior)
 	// Should directly call OnPairingSuccess
-	suite.mockHub.EXPECT().OnPairingSuccess(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return().Once()
+	suite.mockHub.EXPECT().OnPairingSuccess(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(nil).Once()
 
 	// Start listener
 	ctx := context.Background()
@@ -175,8 +175,8 @@ func (suite *AutonomousListenerTestSuite) TestNoUserConfirmationRequired() {
 	// Mock successful validation chain
 	suite.mockCrypto.EXPECT().ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).Return(nil).Once()
 	suite.mockHistory.EXPECT().HasSeenDigest(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(false).Once()
-	suite.mockHistory.EXPECT().RecordPairing(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return().Once()
-	suite.mockHub.EXPECT().OnPairingSuccess(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return().Once()
+	suite.mockHistory.EXPECT().RecordPairing(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(nil).Once()
+	suite.mockHub.EXPECT().OnPairingSuccess(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(nil).Once()
 
 	// Start listener
 	ctx := context.Background()
@@ -203,10 +203,10 @@ func (suite *AutonomousListenerTestSuite) TestSpecificationCompliance_Section4_2
 	// Mock the evaluation steps per SHIP spec section 9
 	suite.mockCrypto.EXPECT().ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).Return(nil).Once() // Step 3
 	suite.mockHistory.EXPECT().HasSeenDigest(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(false).Once()                                                  // Step 2
-	suite.mockHistory.EXPECT().RecordPairing(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return().Once()                                                       // Step 4
+	suite.mockHistory.EXPECT().RecordPairing(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(nil).Once()                                                       // Step 4
 
 	// After successful evaluation, SHALL trust (mandatory)
-	suite.mockHub.EXPECT().OnPairingSuccess(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return().Once()
+	suite.mockHub.EXPECT().OnPairingSuccess(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(nil).Once()
 
 	// Start listener
 	ctx := context.Background()

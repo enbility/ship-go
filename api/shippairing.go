@@ -122,7 +122,10 @@ type PairingHubInterface interface {
 	// Parameters:
 	//   - remoteShipID: The SHIP ID of the successfully paired device
 	//   - remoteFingerprint: SHA-256 fingerprint of the device's certificate
-	OnPairingSuccess(remoteShipID, remoteFingerprint string)
+	//
+	// Returns an error if the hub did not trust the device; the listener then
+	// keeps listening and does not consume the request's digest.
+	OnPairingSuccess(remoteShipID, remoteFingerprint string) error
 
 	// OnPairingFailure is called when SHIP pairing fails.
 	// The hub should not trust the device and may log the failure for security monitoring.
