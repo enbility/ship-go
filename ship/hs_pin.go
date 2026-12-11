@@ -12,6 +12,7 @@ import (
 
 func (c *ShipConnection) handshakePin_Init() {
 	c.setState(model.SmePinStateCheckInit, nil)
+	c.setHandshakeTimer(timeoutTimerTypeWaitForReady, pinAskInitTimeout)
 
 	pinState := model.ConnectionPinState{
 		ConnectionPinState: model.ConnectionPinStateType{
@@ -37,14 +38,12 @@ func (c *ShipConnection) handshakePin_smePinStateCheckListen(message []byte) {
 	}
 
 	switch connectionPinState.ConnectionPinState.PinState {
-	case model.PinStateTypeNone:
+	case model.PinStateTypeNone, model.PinStateTypePinOk:
 		c.setAndHandleState(model.SmePinStateCheckOk)
 	case model.PinStateTypeRequired:
 		c.endHandshakeWithError(fmt.Errorf("%w: 'required' for remote SKI %s", api.ErrUnsupportedPinState, c.remoteSKI))
 	case model.PinStateTypeOptional:
 		c.endHandshakeWithError(fmt.Errorf("%w: 'optional' for remote SKI %s", api.ErrUnsupportedPinState, c.remoteSKI))
-	case model.PinStateTypePinOk:
-		c.endHandshakeWithError(fmt.Errorf("%w: 'ok' for remote SKI %s", api.ErrUnsupportedPinState, c.remoteSKI))
 	default:
 		c.endHandshakeWithError(fmt.Errorf("%w: '%v' from remote SKI %s", 
 			api.ErrUnsupportedPinState, connectionPinState.ConnectionPinState.PinState, c.remoteSKI))
