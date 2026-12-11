@@ -373,6 +373,11 @@ func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.Mdns
 				continue
 			}
 
+			if !validateTxtversOrder(service.Text) {
+				logging.Log().Errorf("invalid order - must lead with txtvers: %v", service.Text)
+				continue
+			}
+
 			addresses := service.AddrIPv4
 			addresses = append(addresses, service.AddrIPv6...)
 			// Pass _shippairing._tcp as service type to ensure proper routing
