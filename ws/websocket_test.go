@@ -299,7 +299,7 @@ func (s *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // SHIP 10.3: a text frame terminates the connection with status 1003
 func TestTextFrameClosesWith1003(t *testing.T) {
 	peerErr := make(chan error, 1)
-	server, _, clientConn := newWSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server, resp, clientConn := newWSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -314,6 +314,7 @@ func TestTextFrameClosesWith1003(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	defer resp.Body.Close()
 
 	reader := mocks.NewWebsocketDataReaderInterface(t)
 	reader.EXPECT().ReportConnectionError(mock.Anything).Maybe()
