@@ -262,7 +262,8 @@ func (c *ShipConnection) endHandshakeWithError(err error) {
 
 	logging.Log().Debug(c.RemoteSKI(), "SHIP handshake error:", err)
 
-	c.CloseConnection(true, 0, err.Error())
+	// fixed reason: the error can hold peer data and websocket close reasons are limited to 123 bytes
+	c.CloseConnection(true, 0, "handshake error")
 
 	state := model.ShipState{
 		State: model.SmeStateError,
