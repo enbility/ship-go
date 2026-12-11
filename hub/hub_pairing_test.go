@@ -1260,7 +1260,6 @@ func (s *OnPairingSuccessTestSuite) TestOnPairingSuccess_ValidFingerprintFormats
 		"ABCDEF1234567890", // Short hex
 		"ABCDEF1234567890ABCDEF1234567890ABCDEF1234567890ABCDEF1234567890", // Long hex
 		"abcdef1234567890",             // Lowercase hex
-		"AbCdEf1234567890",             // Mixed case hex
 		"fingerprint-with-dashes",      // With dashes
 		"fingerprint_with_underscores", // With underscores
 		"fingerprint with spaces",      // With spaces
@@ -1279,7 +1278,7 @@ func (s *OnPairingSuccessTestSuite) TestOnPairingSuccess_ValidFingerprintFormats
 			service := s.hub.ServiceForIdentifier("", fp)
 			assert.NotNil(s.T(), service, "Service should be created for valid fingerprint: %s", fp)
 			if service != nil {
-				assert.Equal(s.T(), fp, service.Fingerprint(), "Fingerprint should match")
+				assert.Equal(s.T(), strings.ToUpper(fp), service.Fingerprint(), "Fingerprint should match")
 				assert.Equal(s.T(), testShipID, service.ShipID(), "ShipID should match")
 				assert.True(s.T(), service.Trusted(), "Service should be trusted")
 
@@ -1316,35 +1315,26 @@ func (s *OnPairingSuccessTestSuite) TestOnPairingSuccess_InvalidFingerprintForma
 	}
 }
 
-func (s *OnPairingSuccessTestSuite) TestOnPairingSuccess_FingerprintCaseSensitivity() {
-	// Test that fingerprint comparison is case sensitive
+func (s *OnPairingSuccessTestSuite) TestOnPairingSuccess_FingerprintCaseInsensitive() {
+	// Fingerprints differing only in case identify the same certificate
 
 	originalFingerprint := "ABCDEFabcdef123456"
 	differentCaseFingerprint := "abcdefABCDEF123456"
 
-	// Act - Create service with original fingerprint
 	s.hub.OnPairingSuccess(s.testShipID, originalFingerprint)
 
-	// Assert - Service created with original fingerprint
 	service1 := s.hub.ServiceForIdentifier("", originalFingerprint)
-	assert.NotNil(s.T(), service1, "Service should be created with original fingerprint")
+	s.Require().NotNil(service1)
+	assert.Equal(s.T(), "ABCDEFABCDEF123456", service1.Fingerprint())
 
-	// Close the first device's replacement window (as a completed connection
-	// would) so the second pairing is not deferred by §4.3 1.a.
 	s.hub.StopAddCuReplacementTimer(service1)
 
-	// Act - Try to create service with different case fingerprint
+	// Second pairing with the same fingerprint must not create another entry
 	s.hub.OnPairingSuccess(s.otherShipID, differentCaseFingerprint)
 
-	// Assert - Different service should be created (case sensitive)
 	service2 := s.hub.ServiceForIdentifier("", differentCaseFingerprint)
-	assert.NotNil(s.T(), service2, "Service should be created with different case fingerprint")
-
-	// Verify they are different services
-	if service1 != nil && service2 != nil {
-		assert.NotEqual(s.T(), service1.Fingerprint(), service2.Fingerprint(), "Fingerprints should be different")
-		assert.NotEqual(s.T(), service1.ShipID(), service2.ShipID(), "ShipIDs should be different")
-	}
+	s.Require().NotNil(service2)
+	assert.Equal(s.T(), s.testShipID, service2.ShipID())
 }
 
 // Service Registry Update Tests (4 test cases)
@@ -2251,7 +2241,7 @@ func (s *AutoPairingSecurityTestSuite) SetupTest() {
 // Helper function to calculate fingerprint
 func calculateTestFingerprint(data string) string {
 	hash := sha256.Sum256([]byte(data))
-	return hex.EncodeToString(hash[:])
+	return strings.ToUpper(hex.EncodeToString(hash[:]))
 }
 
 /* SECURITY VALIDATION TESTS - These verify that security has been implemented */

@@ -77,7 +77,7 @@ func NewServiceIdentity(ski, fingerprint, shipid string) ServiceIdentity {
 
 	return ServiceIdentity{
 		SKI:         util.NormalizeSKI(ski), // Normalize SKI like current implementation
-		Fingerprint: fingerprint,
+		Fingerprint: strings.ToUpper(fingerprint),
 		ShipID:      shipid,
 		PairingType: PairingTypeDefault, // Default to traditional pairing
 		IPv4:        "",                 // Empty by default

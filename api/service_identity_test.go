@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,7 +27,7 @@ func (s *ServiceIdentitySuite) TestNewServiceIdentity_ValidParameters() {
 
 	assert.False(s.T(), identity.IsZero())
 	assert.Equal(s.T(), "testski", identity.SKI) // SKI should be normalized
-	assert.Equal(s.T(), fingerprint, identity.Fingerprint)
+	assert.Equal(s.T(), strings.ToUpper(fingerprint), identity.Fingerprint)
 	assert.Equal(s.T(), shipID, identity.ShipID)
 	assert.Equal(s.T(), PairingTypeDefault, identity.PairingType) // Should default to PairingTypeDefault
 	assert.Empty(s.T(), identity.IPv4)                            // IPv4 should be empty by default
@@ -55,7 +56,7 @@ func (s *ServiceIdentitySuite) TestNewServiceIdentity_FingerprintOnly() {
 
 	assert.False(s.T(), identity.IsZero())
 	assert.Empty(s.T(), identity.SKI)
-	assert.Equal(s.T(), fingerprint, identity.Fingerprint)
+	assert.Equal(s.T(), strings.ToUpper(fingerprint), identity.Fingerprint)
 	assert.Equal(s.T(), shipID, identity.ShipID)
 	assert.Equal(s.T(), PairingTypeDefault, identity.PairingType)
 	assert.Empty(s.T(), identity.IPv4)
