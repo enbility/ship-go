@@ -37,6 +37,9 @@ jobs:
       - name: Test
         run: go test -race -v -coverprofile=coverage_temp.out  -covermode=atomic ./...
 
+      - name: Test with short timers
+        run: go test -race -tags=test ./ship
+
       - name: Deadlock Detection Tests
         run: go test -race -tags=deadlock -timeout=90s -v ./ship ./hub
 
