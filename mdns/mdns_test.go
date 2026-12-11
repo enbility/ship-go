@@ -2171,12 +2171,12 @@ func (s *MdnsSuite) Test_AutoAcceptMdnsProviderReannounceFails() {
 	s.sut.isAnnounced = true
 	s.sut.instanceID = "old-id"
 
-	// New announcement fails: isAnnounced must reflect that we no longer
-	// have a known-good announcement so callers can retry.
+	// New announcement fails: the old announcement is still live and must stay withdrawable
 	mdnsProvider.EXPECT().AnnounceService(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("", fmt.Errorf("myError")).Once()
 	s.sut.SetAutoAccept(true)
 	assert.True(s.T(), s.sut.autoaccept.Load())
-	assert.False(s.T(), s.sut.isAnnounced)
+	assert.True(s.T(), s.sut.isServiceAnnounced())
 
+	mdnsProvider.EXPECT().UnannounceService("old-id").Return(nil).Once()
 	mdnsProvider.EXPECT().Shutdown()
 }

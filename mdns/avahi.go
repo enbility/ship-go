@@ -587,6 +587,36 @@ func (a *AvahiProvider) AnnounceService(serviceType, serviceName string, port in
 	return instanceID, nil
 }
 
+// updateServiceTxt changes the TXT record of an announced instance in place
+func (a *AvahiProvider) updateServiceTxt(instanceID string, txt []string) error {
+	a.mux.Lock()
+	defer a.mux.Unlock()
+
+	entryGroup, ok := a.instanceEntryGroups[instanceID]
+	instance, exists := a.serviceInstances[instanceID]
+	state, stored := a.instanceStates[instanceID]
+	if !ok || !exists || !stored {
+		return fmt.Errorf("instance %s not found", instanceID)
+	}
+
+	btxt := make([][]byte, len(txt))
+	for i, t := range txt {
+		btxt[i] = []byte(t)
+	}
+
+	for _, iface := range a.getIfaceIndexes() {
+		if err := entryGroup.UpdateServiceTxt(iface, avahi.ProtoUnspec, 0, instance.ServiceName, instance.ServiceType, shipZeroConfDomain, btxt); err != nil {
+			return fmt.Errorf("failed to update %s TXT record: %w", instance.ServiceType, err)
+		}
+	}
+
+	// keep the reconnect data current
+	instance.Txt = txt
+	state.Txt = txt
+
+	return nil
+}
+
 // UnannounceService removes a service instance by its instance ID
 func (a *AvahiProvider) UnannounceService(instanceID string) error {
 	a.mux.Lock()
