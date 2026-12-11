@@ -139,6 +139,24 @@ func (suite *ServiceTestSuite) TestShutdown_ServiceStateOnly() {
 	assert.Equal(suite.T(), target, statusAfter.Target, "Announcer target should be preserved")
 }
 
+func (suite *ServiceTestSuite) TestCreateAnnouncer_AnnouncesWithTargetSecret() {
+	require.NoError(suite.T(), suite.sut.Start())
+
+	announcer := suite.sut.CreateAnnouncer()
+	require.NotNil(suite.T(), announcer)
+
+	secret := api.PairingSecret("test-secret-1234")
+	suite.mockCrypto.EXPECT().GenerateNonce().Return([]byte("test-nonce-1234567890123456"), nil).Once()
+	suite.mockCrypto.EXPECT().CalculateDigest(secret, mock.AnythingOfType("api.HMACParams")).
+		Return([]byte("mock-digest-123456789012345678901234567890"), nil).Once()
+	suite.mockMdns.EXPECT().AnnouncePairingService(mock.AnythingOfType("*api.ShipPairingTXT")).
+		Return("test-instance-id", nil).Once()
+
+	// Only the interface is used: no cast to enable the announcer
+	require.NoError(suite.T(), announcer.Announce(api.PairingTarget{SKI: "targetski", Secret: secret}))
+	assert.True(suite.T(), announcer.GetAnnouncementStatus().Active)
+}
+
 func (suite *ServiceTestSuite) TestShutdown_StatelessBehavior() {
 	// Test that Service shutdown doesn't affect independently created announcers
 
