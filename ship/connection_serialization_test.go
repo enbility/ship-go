@@ -191,7 +191,6 @@ func (s *ConnectionSerializationSuite) TestShipMessage_ConnectionClosed() {
 
 	// Mock connection as closed
 	s.wsDataWriter.EXPECT().IsDataConnectionClosed().Return(true, nil).Once()
-	s.infoProvider.EXPECT().HandleConnectionClosed(s.sut, false).Return().Once()
 
 	result, err := s.sut.shipMessage(model.MsgTypeInit, testModel)
 	assert.NoError(s.T(), err) // Returns nil error when connection is closed without error
@@ -211,7 +210,6 @@ func (s *ConnectionSerializationSuite) TestShipMessage_ConnectionClosedWithError
 	// Mock connection as closed with error
 	closedErr := errors.New("connection error")
 	s.wsDataWriter.EXPECT().IsDataConnectionClosed().Return(true, closedErr).Once()
-	s.infoProvider.EXPECT().HandleConnectionClosed(s.sut, false).Return().Once()
 
 	result, err := s.sut.shipMessage(model.MsgTypeInit, testModel)
 	assert.Error(s.T(), err)
