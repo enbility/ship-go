@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"time"
 
@@ -98,6 +99,7 @@ func (h *Hub) startWebsocketServer() error {
 		Addr:              addr,
 		Handler:           h,
 		ReadHeaderTimeout: time.Duration(time.Second * 10),
+		ConnContext:       tlsConnContext,
 		TLSConfig: &tls.Config{
 			Certificates:           []tls.Certificate{h.certificate},
 			ClientAuth:             tls.RequireAnyClientCert, // SHIP 9: Client authentication is required
@@ -108,9 +110,15 @@ func (h *Hub) startWebsocketServer() error {
 		},
 	}
 
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("websocket server failed to start: %w", err)
+	}
+	listener := recordLimitListener{tls.NewListener(ln, h.httpServer.TLSConfig)}
+
 	serverStarted := h.serverStarted // capture for goroutine; prevents closing a replaced channel
 	go func() {
-		err := h.httpServer.ListenAndServeTLS("", "")
+		err := h.httpServer.Serve(listener)
 		if err != nil && err != http.ErrServerClosed {
 			logging.Log().Error("websocket server error:", err)
 			h.serverStartErr = err
@@ -123,6 +131,8 @@ func (h *Hub) startWebsocketServer() error {
 
 // ServeHTTP handles incoming HTTP connection requests
 func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r.TLS = requestTLS(r)
+
 	// Check connection limit before accepting new connections.
 	//
 	// A second connection from a SKI we are already connected to is exempt: it replaces
