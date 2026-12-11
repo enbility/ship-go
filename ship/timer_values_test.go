@@ -29,6 +29,7 @@ func getAccessMethodsTimeout() time.Duration {
 // Override timer variables for tests
 func init() {
 	tAbortDelay = 100 * time.Millisecond
-	tHelloProlongMin = 100 * time.Millisecond    // Production: 1s
-	tHelloProlongThrInc = 200 * time.Millisecond // Production: 30s
+	tHelloProlongMin = 100 * time.Millisecond        // Production: 1s
+	tHelloProlongThrInc = 200 * time.Millisecond     // Production: 30s
+	tHelloProlongWaitingGap = 100 * time.Millisecond // Production: 15s
 }

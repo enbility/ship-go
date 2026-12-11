@@ -353,6 +353,8 @@ func (c *ShipConnection) stopHandshakeTimer() <-chan struct{} {
 
 // stopHandshakeTimerLocked is stopHandshakeTimer for callers already holding handshakeTimerMux
 func (c *ShipConnection) stopHandshakeTimerLocked() <-chan struct{} {
+	c.stopProlongTimerLocked()
+
 	if c.handshakeTimer == nil {
 		// No timer running, return closed channel
 		ch := make(chan struct{})
@@ -381,18 +383,51 @@ func (c *ShipConnection) stopHandshakeTimerLocked() <-chan struct{} {
 	return done
 }
 
+// setProlongTimer starts a prolongation timer of state PENDING, replacing the running one
+func (c *ShipConnection) setProlongTimer(timerType timeoutTimerType, duration time.Duration) {
+	c.handshakeTimerMux.Lock()
+	defer c.handshakeTimerMux.Unlock()
+
+	c.stopProlongTimerLocked()
+
+	var timer *time.Timer
+	timer = time.AfterFunc(duration, func() {
+		c.handshakeTimerMux.Lock()
+		if c.prolongTimer != timer {
+			c.handshakeTimerMux.Unlock()
+			return
+		}
+		c.prolongTimer = nil
+		c.handshakeTimerMux.Unlock()
+
+		if c.getState() == model.SmeHelloStatePendingListen {
+			c.handshakeHello_PendingTimeout(timerType)
+		}
+	})
+	c.prolongTimer = timer
+	c.prolongTimerType = timerType
+	c.prolongTimerDeadline = time.Now().Add(duration)
+}
+
+func (c *ShipConnection) stopProlongTimer() {
+	c.handshakeTimerMux.Lock()
+	defer c.handshakeTimerMux.Unlock()
+
+	c.stopProlongTimerLocked()
+}
+
+func (c *ShipConnection) stopProlongTimerLocked() {
+	if c.prolongTimer != nil {
+		c.prolongTimer.Stop()
+		c.prolongTimer = nil
+	}
+}
+
 func (c *ShipConnection) getHandshakeTimerRunning() bool {
 	c.handshakeTimerMux.Lock()
 	defer c.handshakeTimerMux.Unlock()
 
 	return c.handshakeTimerRunning
-}
-
-func (c *ShipConnection) setHandshakeTimerType(timerType timeoutTimerType) {
-	c.handshakeTimerMux.Lock()
-	defer c.handshakeTimerMux.Unlock()
-
-	c.handshakeTimerType = timerType
 }
 
 func (c *ShipConnection) getHandshakeTimerType() timeoutTimerType {
@@ -402,11 +437,15 @@ func (c *ShipConnection) getHandshakeTimerType() timeoutTimerType {
 	return c.handshakeTimerType
 }
 
-// handshakeTimerRemaining returns the time left on the running handshake timer, if it is of the
-// given type
+// handshakeTimerRemaining returns the time left on the running handshake or prolongation timer,
+// if it is of the given type
 func (c *ShipConnection) handshakeTimerRemaining(timerType timeoutTimerType) (time.Duration, bool) {
 	c.handshakeTimerMux.Lock()
 	defer c.handshakeTimerMux.Unlock()
+
+	if c.prolongTimer != nil && c.prolongTimerType == timerType {
+		return max(time.Until(c.prolongTimerDeadline), 0), true
+	}
 
 	if c.handshakeTimer == nil || c.handshakeTimerType != timerType {
 		return 0, false
@@ -445,12 +484,10 @@ func (c *ShipConnection) extendHandshakeTimer(timerType timeoutTimerType, extra 
 // from conflicting with each other.
 func (c *ShipConnection) stopTimerSafe() bool {
 	c.handshakeTimerMux.Lock()
-	wasRunning := c.handshakeTimerRunning
-	c.handshakeTimerMux.Unlock()
+	defer c.handshakeTimerMux.Unlock()
 
-	if wasRunning {
-		c.stopHandshakeTimer()
-	}
+	wasRunning := c.handshakeTimerRunning
+	c.stopHandshakeTimerLocked()
 
 	return wasRunning
 }

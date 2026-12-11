@@ -13,6 +13,7 @@ The ship-go library supports a `test` build tag that modifies timer values to ma
 - Access Methods Timeout: **60 seconds**
 - Hello Prolongation Min: **1 second**
 - Hello Prolongation Threshold: **30 seconds**
+- Hello Prolongation Waiting Gap: **15 seconds**
 
 ### Test Values (with `-tags=test`)
 - Hello Init Timeout: **500 milliseconds**
@@ -21,6 +22,7 @@ The ship-go library supports a `test` build tag that modifies timer values to ma
 - Access Methods Timeout: **500 milliseconds**
 - Hello Prolongation Min: **100 milliseconds**
 - Hello Prolongation Threshold: **200 milliseconds**
+- Hello Prolongation Waiting Gap: **100 milliseconds**
 
 ## When to Use `-tags=test`
 
