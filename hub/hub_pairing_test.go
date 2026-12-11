@@ -3413,7 +3413,15 @@ func TestSetAutoAccept_WindowClosesOnTimeoutAndFirstKey(t *testing.T) {
 		close(updated)
 	}).Once()
 	mdnsMock := mocks.NewMdnsInterface(t)
-	mdnsMock.EXPECT().SetAutoAccept(mock.Anything).Return()
+	mdnsDisabled := make(chan struct{}, 4)
+	mdnsMock.EXPECT().SetAutoAccept(mock.Anything).Return().Run(func(enable bool) {
+		if !enable {
+			select {
+			case mdnsDisabled <- struct{}{}:
+			default:
+			}
+		}
+	})
 	mdnsMock.EXPECT().Shutdown().Return().Maybe()
 
 	localService, _ := api.NewServiceDetails("localski", "", "")
@@ -3427,7 +3435,11 @@ func TestSetAutoAccept_WindowClosesOnTimeoutAndFirstKey(t *testing.T) {
 	h.SetAutoAccept(true)
 	assert.Eventually(t, func() bool { return !h.IsAutoAcceptEnabled() }, time.Second, 10*time.Millisecond,
 		"the window must close after its duration")
-	mdnsMock.AssertCalled(t, "SetAutoAccept", false)
+	select {
+	case <-mdnsDisabled:
+	case <-time.After(time.Second):
+		t.Fatal("mdns auto accept must be disabled after the window closes")
+	}
 
 	h.autoAcceptWindow = time.Minute
 	h.SetAutoAccept(true)
