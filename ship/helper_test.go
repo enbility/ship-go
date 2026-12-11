@@ -3,6 +3,7 @@ package ship
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -93,6 +94,34 @@ func TestJsonFromEEBUSJsonIndented(t *testing.T) {
 	got := string(JsonFromEEBUSJson(indented.Bytes()))
 	if got != expected {
 		t.Errorf("\nExpected:\n  %s\ngot:\n  %s", expected, got)
+	}
+}
+
+// Brackets inside string values must not be converted
+func TestJsonFromEEBUSJsonBracketsInsideStrings(t *testing.T) {
+	tests := []struct {
+		in, expected string
+	}{
+		{`{"accessMethods":[{"id":"BRAND-},{x"}]}`, `{"accessMethods":{"id":"BRAND-},{x"}}`},
+		{`{"accessMethods":[{"id":"BRAND[]X"}]}`, `{"accessMethods":{"id":"BRAND[]X"}}`},
+		{`{"label":[{"a":"x[{y"},{"b":"v}]z"}]}`, `{"label":{"a":"x[{y","b":"v}]z"}}`},
+		{`{"complexData":[[{"a":1},{"b":"[]"}],[{"a":3}]]}`, `{"complexData":[{"a":1,"b":"[]"},{"a":3}]}`},
+	}
+
+	for _, tt := range tests {
+		got := string(JsonFromEEBUSJson([]byte(tt.in)))
+		if got != tt.expected {
+			t.Errorf("\nInput:\n  %s\nExpected:\n  %s\ngot:\n  %s", tt.in, tt.expected, got)
+		}
+	}
+}
+
+// Overly deep input is passed through unchanged, so the later unmarshal reports it
+func TestJsonFromEEBUSJsonTooDeep(t *testing.T) {
+	in := strings.Repeat("[", 2000) + strings.Repeat("]", 2000)
+
+	if got := string(JsonFromEEBUSJson([]byte(in))); got != in {
+		t.Errorf("expected input to be passed through unchanged")
 	}
 }
 
