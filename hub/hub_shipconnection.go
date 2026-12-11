@@ -62,8 +62,8 @@ func (h *Hub) HandleConnectionClosed(connection api.ShipConnectionInterface, han
 		}
 	}
 
-	// Start replacement tracker for AddCu devices
-	if remoteService.PairingType() == api.PairingTypeAddCu && remoteService.ShipID() != "" {
+	// Pairing spec 4.3 1.a.i counts from the last SHIP Message Exchange, so failed attempts must not restart the window
+	if handshakeCompleted && remoteService.PairingType() == api.PairingTypeAddCu && remoteService.ShipID() != "" {
 		shipID := remoteService.ShipID()
 		logging.Log().Trace("starting AddCu replacement timer", "shipID", shipID, "ski", remoteService.SKI(), "timeout", "15 minutes")
 		h.addCuReplacementTracker.StartTimer(shipID, h.handleAddCuReplacementTimeout)
