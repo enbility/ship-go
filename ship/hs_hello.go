@@ -173,8 +173,7 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 
 		c.stopTimerSafe()
 
-		// conversion is safe
-		newDuration := time.Duration(*hello.Waiting) * time.Millisecond // #nosec G115
+		newDuration := receivedWaiting(*hello.Waiting)
 		duration := tHelloProlongThrInc
 		if newDuration >= duration {
 			// the duration has to be reduced
@@ -199,8 +198,7 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 		if hello.Waiting != nil && hello.ProlongationRequest == nil {
 			c.stopTimerSafe()
 
-			// conversion is safe
-			newDuration := time.Duration(*hello.Waiting) * time.Millisecond // #nosec G115
+			newDuration := receivedWaiting(*hello.Waiting)
 			c.lastReceivedWaitingValue = newDuration
 			duration := tHelloProlongThrInc
 			if newDuration >= duration {
@@ -248,6 +246,13 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 	}
 
 	c.handleState(false, nil)
+}
+
+// receivedWaiting converts a peer's "waiting" value. SHIP sets no maximum, so it is capped at the
+// longest this node grants itself, which also keeps the conversion from overflowing.
+func receivedWaiting(waiting uint) time.Duration {
+	limit := getHelloInitTimeout() + helloProlongationRequestsAlwaysAccepted*getHelloIncTimeout()
+	return time.Duration(min(waiting, uint(limit.Milliseconds()))) * time.Millisecond // #nosec G115 -- capped at limit
 }
 
 func (c *ShipConnection) handshakeHello_PendingProlongationRequest() {

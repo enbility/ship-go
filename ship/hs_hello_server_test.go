@@ -583,6 +583,34 @@ func (s *HelloSuite) Test_PendingListen_PendingWaiting() {
 	assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState())
 }
 
+// a peer's "waiting" value is capped, so it cannot overflow or hold the connection indefinitely
+func (s *HelloSuite) Test_PendingListen_PendingWaitingCapped() {
+	s.mockShipInfo.EXPECT().AllowWaitingForTrust(mock.Anything).Return(true).Maybe()
+
+	limit := getHelloInitTimeout() + 2*getHelloIncTimeout()
+
+	for _, waiting := range []uint{1_000_000_000_000, 9_300_000_000_000, 99_999_999_999_999_999} {
+		s.sut.setState(model.SmeHelloStatePendingInit, nil) // inits the timer
+		s.sut.setState(model.SmeHelloStatePendingListen, nil)
+
+		msg, err := s.sut.shipMessage(model.MsgTypeControl, model.ConnectionHello{
+			ConnectionHello: model.ConnectionHelloType{
+				Phase:   model.ConnectionHelloPhaseTypePending,
+				Waiting: util.Ptr(waiting),
+			},
+		})
+		assert.Nil(s.T(), err)
+
+		s.sut.handleShipMessage(false, msg)
+
+		assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState(), "waiting %d", waiting)
+		assert.Equal(s.T(), limit, s.sut.lastReceivedWaitingValue, "waiting %d", waiting)
+		remaining, ok := s.sut.handshakeTimerRemaining(timeoutTimerTypeSendProlongationRequest)
+		assert.True(s.T(), ok, "waiting %d", waiting)
+		assert.LessOrEqual(s.T(), remaining, limit, "waiting %d", waiting)
+	}
+}
+
 func (s *HelloSuite) Test_PendingListen_PendingProlongation() {
 	s.sut.setState(model.SmeHelloStatePendingInit, nil) // inits the timer
 	s.sut.setState(model.SmeHelloStatePendingListen, nil)
