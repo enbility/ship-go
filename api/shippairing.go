@@ -507,33 +507,39 @@ func (sp *ShipPairingTXT) ToMap() map[string]string {
 //
 //	This is typically called by mDNS listeners when processing discovered pairing announcements
 func (sp *ShipPairingTXT) FromMap(txtMap map[string]string) error {
+	// DNS-SD TXT keys are case-insensitive (RFC 6763 6.4); the mDNS layer delivers them lowercased.
+	fields := make(map[string]string, len(txtMap))
+	for k, v := range txtMap {
+		fields[strings.ToLower(k)] = v
+	}
+
 	// Validate required fields per SHIP spec Table 1
 	required := []string{"txtvers", "parType", "forId", "forPar", "trustId",
 		"trustPar", "trustCurve", "type", "trustNonce", "alg", "digest"}
 
 	for _, field := range required {
-		if _, exists := txtMap[field]; !exists {
+		if _, exists := fields[strings.ToLower(field)]; !exists {
 			return NewPairingValidationError("missing required TXT field: " + field)
 		}
 	}
 
 	// Validate txtvers is first and equals "1"
-	if txtMap["txtvers"] != "1" {
+	if fields["txtvers"] != "1" {
 		return NewPairingValidationError("invalid txtvers, expected '1'")
 	}
 
 	// Populate struct fields
-	sp.TxtVers = txtMap["txtvers"]
-	sp.ParType = txtMap["parType"]
-	sp.ForId = txtMap["forId"]
-	sp.ForPar = txtMap["forPar"]
-	sp.TrustId = txtMap["trustId"]
-	sp.TrustPar = txtMap["trustPar"]
-	sp.TrustCurve = txtMap["trustCurve"]
-	sp.Type = txtMap["type"]
-	sp.TrustNonce = txtMap["trustNonce"]
-	sp.Alg = txtMap["alg"]
-	sp.Digest = txtMap["digest"]
+	sp.TxtVers = fields["txtvers"]
+	sp.ParType = fields["partype"]
+	sp.ForId = fields["forid"]
+	sp.ForPar = fields["forpar"]
+	sp.TrustId = fields["trustid"]
+	sp.TrustPar = fields["trustpar"]
+	sp.TrustCurve = fields["trustcurve"]
+	sp.Type = fields["type"]
+	sp.TrustNonce = fields["trustnonce"]
+	sp.Alg = fields["alg"]
+	sp.Digest = fields["digest"]
 
 	return nil
 }
