@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ type ZeroconfSuite struct {
 }
 
 func (z *ZeroconfSuite) BeforeTest(suiteName, testName string) {
-	z.sut = NewZeroconfProvider([]net.Interface{})
+	z.sut = NewZeroconfProvider(nil)
 }
 
 func (z *ZeroconfSuite) AfterTest(suiteName, testName string) {
@@ -124,7 +125,7 @@ func (z *ZeroconfSuite) Test_GoroutineLeakOnShutdown() {
 	}
 
 	// Use a single provider across multiple cycles (this is what triggers the leak)
-	provider := NewZeroconfProvider([]net.Interface{})
+	provider := NewZeroconfProvider(nil)
 
 	baseline := runtime.NumGoroutine()
 	var goroutinesPerCycle []int
@@ -526,4 +527,48 @@ func TestZeroconf_WithMockConnections(t *testing.T) {
 
 	_, err = sut.AnnounceService(shipPairingZeroConfServiceType, "", 4289, []string{"test=test"})
 	require.Error(t, err)
+}
+
+// browseRecorder records the contexts of all Browse calls
+type browseRecorder struct {
+	DefaultZeroconfFactory
+	mu   sync.Mutex
+	ctxs []context.Context
+}
+
+func (f *browseRecorder) Browse(ctx context.Context, service, domain string, entries, removed chan<- *zeroconf.ServiceEntry, opts ...zeroconf.ClientOption) error {
+	f.mu.Lock()
+	f.ctxs = append(f.ctxs, ctx)
+	f.mu.Unlock()
+	<-ctx.Done()
+	close(entries)
+	close(removed)
+	return nil
+}
+
+func (f *browseRecorder) calls() []context.Context {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ctxs)
+}
+
+func TestZeroconf_BrowseFollowsInterfaces(t *testing.T) {
+	rec := &browseRecorder{}
+	sut := NewZeroconfProvider([]net.Interface{}) // configured, none up
+	sut.serverFactory = rec
+
+	sut.Start(api.PairingModeBoth, false, func(map[string]string, string, string, string, []net.IP, int, bool) {})
+	defer sut.Shutdown()
+
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, rec.calls(), "must not browse all interfaces")
+
+	sut.UpdateInterfaces([]net.Interface{{Name: "eth0", Index: 1}}, nil)
+	assert.Eventually(t, func() bool { return len(rec.calls()) == 2 }, time.Second, 10*time.Millisecond)
+
+	sut.UpdateInterfaces([]net.Interface{{Name: "eth0", Index: 1}, {Name: "eth1", Index: 2}}, nil)
+	assert.Eventually(t, func() bool { return len(rec.calls()) == 4 }, time.Second, 10*time.Millisecond)
+	for _, ctx := range rec.calls()[:2] {
+		assert.Error(t, ctx.Err(), "previous browse must be stopped")
+	}
 }

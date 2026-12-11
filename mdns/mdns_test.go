@@ -2180,3 +2180,19 @@ func (s *MdnsSuite) Test_AutoAcceptMdnsProviderReannounceFails() {
 
 	mdnsProvider.EXPECT().Shutdown()
 }
+
+func TestInitializeZeroconfProvider_ConfiguredInterfacesDown(t *testing.T) {
+	m := NewMDNS("ski", "brand", "model", "type", "serial", nil, "id", "name", 4711,
+		[]string{"eth0"}, MdnsProviderSelectionGoZeroConfOnly)
+
+	var got []net.Interface
+	m.providerFactory = &ProviderFactory{NewZeroconf: func(ifaces []net.Interface) api.MdnsProviderInterface {
+		got = ifaces
+		return nil
+	}}
+	_ = m.initializeZeroconfProvider(nil, true)
+
+	// nil would make zeroconf browse all interfaces
+	assert.NotNil(t, got)
+	assert.Empty(t, got)
+}

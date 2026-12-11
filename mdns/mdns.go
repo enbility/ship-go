@@ -1342,6 +1342,11 @@ func (m *MdnsManager) initializeZeroconfProvider(ifaces []net.Interface, autoRec
 		return fmt.Errorf("zeroconf provider factory function not available (interfaces: %d)", len(ifaces))
 	}
 
+	// interfaces are configured but none is up: browse none until they appear
+	if len(m.ifaces) > 0 && ifaces == nil {
+		ifaces = []net.Interface{}
+	}
+
 	provider := m.providerFactory.NewZeroconf(ifaces)
 	if provider == nil {
 		return fmt.Errorf("failed to create Zeroconf provider instance (interfaces: %d)", len(ifaces))

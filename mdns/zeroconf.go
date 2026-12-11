@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -78,7 +79,8 @@ func (c zeroconfPacketConn) JoinGroup(iface *net.Interface, group net.Addr) erro
 }
 
 type ZeroconfProvider struct {
-	ifaces []net.Interface
+	ifaces        []net.Interface
+	ifacesChanged chan struct{} // restarts browsing on interface updates
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -108,9 +110,12 @@ type zeroconfInstanceData struct {
 	Txt         []string
 }
 
+// NewZeroconfProvider creates a zeroconf provider. A nil ifaces uses all
+// interfaces, an empty non-nil one none until UpdateInterfaces is called.
 func NewZeroconfProvider(ifaces []net.Interface) *ZeroconfProvider {
 	return &ZeroconfProvider{
 		ifaces:           ifaces,
+		ifacesChanged:    make(chan struct{}, 1),
 		instanceServers:  make(map[string]ZeroconfServerInterface),
 		instanceCounter:  0,
 		serviceInstances: make(map[string]*zeroconfInstanceData),
@@ -122,18 +127,21 @@ func NewZeroconfProvider(ifaces []net.Interface) *ZeroconfProvider {
 // ZeroconfProvider uses ifaces; ifaceIndexes is ignored.
 func (z *ZeroconfProvider) UpdateInterfaces(ifaces []net.Interface, _ []int32) {
 	z.mux.Lock()
-	defer z.mux.Unlock()
 	z.ifaces = ifaces
+	z.mux.Unlock()
+
+	select {
+	case z.ifacesChanged <- struct{}{}:
+	default:
+	}
 }
 
 // getIfaces returns a copy of the interface list in a thread-safe manner
 func (z *ZeroconfProvider) getIfaces() []net.Interface {
 	z.mux.Lock()
 	defer z.mux.Unlock()
-	// Return a copy to avoid race conditions
-	ifacesCopy := make([]net.Interface, len(z.ifaces))
-	copy(ifacesCopy, z.ifaces)
-	return ifacesCopy
+	// Return a copy to avoid race conditions; keeps nil distinct from empty
+	return slices.Clone(z.ifaces)
 }
 
 // ZeroconfProvider implements the standard MdnsProviderInterface
@@ -257,6 +265,39 @@ func (z *ZeroconfProvider) UnannounceService(instanceID string) error {
 	return nil
 }
 
+// browse runs Browse until ctx is cancelled. Afterwards its channels are
+// drained until Browse returns, so a pending send cannot block it.
+func (z *ZeroconfProvider) browse(ctx context.Context, service string, ifaces []net.Interface) (chan *zeroconf.ServiceEntry, chan *zeroconf.ServiceEntry) {
+	entries, removed := make(chan *zeroconf.ServiceEntry, 2), make(chan *zeroconf.ServiceEntry, 2)
+	done := make(chan struct{})
+
+	go func() {
+		_ = z.serverFactory.Browse(ctx, service, shipZeroConfDomain, entries, removed, zeroconf.SelectIfaces(ifaces))
+		close(done)
+	}()
+
+	go func() {
+		<-ctx.Done()
+		// zeroconf closes both channels when cancelled
+		for e, r := entries, removed; ; {
+			select {
+			case _, ok := <-e:
+				if !ok {
+					e = nil
+				}
+			case _, ok := <-r:
+				if !ok {
+					r = nil
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	return entries, removed
+}
+
 func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.MdnsResolveCB) {
 	// Capture the done channel and context that belong to THIS goroutine's lifecycle.
 	// Doing this at entry (not inside the defer) ensures that even if a concurrent
@@ -271,36 +312,38 @@ func (z *ZeroconfProvider) chanListener(pairingMode api.PairingMode, cb api.Mdns
 		close(myDone)
 	}()
 
-	// Buffered channels prevent the Browse goroutine from deadlocking on shutdown.
-	// When ctx is cancelled, chanListener exits and stops reading. Without a buffer,
-	// Browse's mainloop blocks forever on a channel send and leaks. With a buffer,
-	// the pending send completes into the buffer, mainloop loops back to its select,
-	// picks ctx.Done(), and cleans up normally.
-	zcEntries := make(chan *zeroconf.ServiceEntry, 2)
-	zcRemoved := make(chan *zeroconf.ServiceEntry, 2)
+	var zcEntries, zcRemoved, zcPairingEntries, zcPairingRemoved chan *zeroconf.ServiceEntry
 
-	// Separate channels for pairing services
-	zcPairingEntries := make(chan *zeroconf.ServiceEntry, 2)
-	zcPairingRemoved := make(chan *zeroconf.ServiceEntry, 2)
+	// zeroconf browses a fixed interface list, so browsing is restarted on every interface update
+	browseCancel := func() {}
+	defer func() { browseCancel() }()
 
-	// Browse for _ship._tcp services
-	// Get a thread-safe copy of interfaces
-	ifaces := z.getIfaces()
-	go func() {
-		_ = z.serverFactory.Browse(myCtx, shipZeroConfServiceType, shipZeroConfDomain, zcEntries, zcRemoved, zeroconf.SelectIfaces(ifaces))
-	}()
+	browse := func() {
+		browseCancel()
+		zcEntries, zcRemoved, zcPairingEntries, zcPairingRemoved = nil, nil, nil, nil
 
-	// Also browse for _shippairing._tcp services
-	if pairingMode == api.PairingModeListener || pairingMode == api.PairingModeBoth {
-		go func() {
-			_ = z.serverFactory.Browse(myCtx, shipPairingZeroConfServiceType, shipZeroConfDomain, zcPairingEntries, zcPairingRemoved, zeroconf.SelectIfaces(ifaces))
-		}()
+		var browseCtx context.Context
+		browseCtx, browseCancel = context.WithCancel(myCtx)
+
+		// an empty list would make zeroconf browse all interfaces
+		ifaces := z.getIfaces()
+		if ifaces != nil && len(ifaces) == 0 {
+			return
+		}
+
+		zcEntries, zcRemoved = z.browse(browseCtx, shipZeroConfServiceType, ifaces)
+		if pairingMode == api.PairingModeListener || pairingMode == api.PairingModeBoth {
+			zcPairingEntries, zcPairingRemoved = z.browse(browseCtx, shipPairingZeroConfServiceType, ifaces)
+		}
 	}
+	browse()
 
 	for {
 		select {
 		case <-myCtx.Done():
 			return
+		case <-z.ifacesChanged:
+			browse()
 		case service := <-zcRemoved:
 			// Zeroconf has issues with merging mDNS data and sometimes reports incomplete records
 			if service == nil || len(service.Text) == 0 {
