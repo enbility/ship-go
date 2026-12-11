@@ -482,9 +482,8 @@ func (a *AvahiProvider) processAddedService(service avahi.Service, cb api.MdnsRe
 		return fmt.Errorf("duplicate keys in txt record: %v", txt)
 	}
 
-	if !validateTxtversOrder(txt) {
-		return fmt.Errorf("invalid order - must lead with txtvers: %v", txt)
-	}
+	// avahi does not keep the wire order of TXT strings, so "txtvers must be
+	// the first key" (Pairing Service 5.4) is only enforced by the zeroconf provider
 
 	logging.Log().Trace("mdns: avahi - process add service:", service.Name, service.Type, service.Domain, service.Host, service.Address, service.Port, elements)
 
