@@ -270,21 +270,17 @@ type ShipPairingData struct {
 
 // parseShipPairingQR parses a SHIP pairing QR code and extracts pairing information
 // Expected format: SHIP;SKI:xxx;ID:xxx;BRAND:xxx;TYPE:xxx;MODEL:xxx;SERIAL:xxx;CAT:xxx;FPH256:xxx;SPSEC:xxx;ENDSHIP;
+// The trailing ENDSHIP; is optional (SRIP-310).
 func parseShipPairingQR(qrString string) (*ShipPairingData, error) {
 	// Clean up the input
 	qrString = strings.TrimSpace(qrString)
 
 	// Validate SHIP format
 	if !strings.HasPrefix(qrString, "SHIP;") {
-		return nil, fmt.Errorf("QR string must start with 'SHIP;', got: %s", qrString)
+		return nil, fmt.Errorf("QR string must start with 'SHIP;'")
 	}
 
-	if !strings.HasSuffix(qrString, "ENDSHIP;") {
-		return nil, fmt.Errorf("QR string must end with 'ENDSHIP;', got: %s", qrString)
-	}
-
-	// Remove SHIP; prefix and ENDSHIP; suffix
-	content := qrString[5 : len(qrString)-8] // Remove "SHIP;" and "ENDSHIP;"
+	content := strings.TrimSuffix(strings.TrimPrefix(qrString, "SHIP;"), "ENDSHIP;")
 
 	// Split into key-value pairs
 	fields := strings.Split(content, ";")
@@ -540,7 +536,6 @@ func main() {
 			fmt.Printf("  - Categories: %s\n", shipData.Categories)
 		}
 		fmt.Printf("  - Certificate Fingerprint: %s\n", shipData.Fingerprint)
-		fmt.Printf("  - Pairing Secret: %s\n", hex.EncodeToString(shipData.Secret))
 
 		target := api.PairingTarget{
 			SKI:         shipData.SKI,

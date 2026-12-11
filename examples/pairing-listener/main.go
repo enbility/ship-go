@@ -690,8 +690,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("Using pairing secret: %s\n", hex.EncodeToString(secret))
-
 	// Step 1: Create or load certificate for this device
 	var certificate tls.Certificate
 	var ski string
