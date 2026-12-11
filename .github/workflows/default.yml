@@ -41,7 +41,7 @@ jobs:
         run: go test -race -tags=deadlock -timeout=90s -v ./ship ./hub
 
       - name: Stress Tests
-        run: go test -race -tags=stress -timeout=180s ./ship ./hub
+        run: go test -race -tags=stress -timeout=180s ./tests
 
       - name: Remove test utilities from coverage
         run: |

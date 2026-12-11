@@ -72,7 +72,7 @@ test-deadlock: deps-deadlock ## Run deadlock detection tests
 
 test-stress: ## Run stress tests (may take longer)
 	@echo "Running stress tests..."
-	$(GOTEST) -race -tags=stress -timeout=$(TIMEOUT_LONG) ./ship ./hub
+	$(GOTEST) -race -tags=stress -timeout=$(TIMEOUT_LONG) ./tests
 
 test-concurrency: test-race test-deadlock ## Run all concurrency tests
 	@echo "All concurrency tests completed"
@@ -92,7 +92,7 @@ test-all: test-race test-deadlock test-stress ## Run all tests (comprehensive)
 test-ci: ## Run CI-equivalent tests locally
 	$(GOTEST) -race -v -coverprofile=coverage_temp.out -covermode=atomic ./...
 	$(GOTEST) -race -tags=deadlock -timeout=$(TIMEOUT_SHORT) -v ./ship ./hub
-	$(GOTEST) -race -tags=stress -timeout=$(TIMEOUT_LONG) ./ship ./hub
+	$(GOTEST) -race -tags=stress -timeout=$(TIMEOUT_LONG) ./tests
 
 ## Coverage testing
 test-coverage: ## Run tests with coverage
