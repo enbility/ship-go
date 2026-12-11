@@ -493,6 +493,22 @@ func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_Reconnectio
 	// Assert - Should continue to auto-reannounce check (test completes successfully)
 }
 
+func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_FailedHandshakeKeepsReplacementWindow() {
+	svc, err := api.NewServiceDetails(s.testSKI, "AABBCCDD00112233", s.testShipID)
+	require.NoError(s.T(), err)
+	svc.SetPairingType(api.PairingTypeAddCu)
+	svc.SetTrusted(true)
+	require.True(s.T(), s.hub.addService(svc))
+
+	s.hub.addCuReplacementTracker.StartTimer(s.testShipID, func(string) {})
+	started := s.hub.addCuReplacementTracker.disconnectionTime
+
+	s.hub.HandleConnectionClosed(s.mockConnection, false)
+
+	assert.True(s.T(), s.hub.addCuReplacementTracker.IsTracking(s.testShipID))
+	assert.Equal(s.T(), started, s.hub.addCuReplacementTracker.disconnectionTime, "failed handshake must not restart the window")
+}
+
 func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_ReconnectionForCompletedHandshake() {
 	// Test that auto-reannounce is checked for completed handshakes even if service untrusted
 
