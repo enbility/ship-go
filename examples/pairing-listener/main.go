@@ -87,7 +87,7 @@ func (d *DebugLogger) printFormat(msgType, format string, args ...interface{}) {
 // This provides a complete solution for SHIP Pairing Service persistence requirements.
 type UnifiedPersistence struct {
 	filename       string
-	trustedDevices map[string]api.ServiceIdentity // SKI -> ServiceIdentity
+	trustedDevices map[string]api.ServiceIdentity // Fingerprint -> ServiceIdentity (SKI is unknown at pairing time)
 	ringEntries    []api.DigestEntry
 	nextIndex      int
 	mutex          sync.RWMutex
@@ -136,15 +136,15 @@ func (p *UnifiedPersistence) SaveTrustedDevice(identity api.ServiceIdentity) err
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 
-	p.trustedDevices[identity.SKI] = identity
+	p.trustedDevices[identity.Fingerprint] = identity
 	return p.saveToFile()
 }
 
-func (p *UnifiedPersistence) RemoveTrustedDevice(ski string) error {
+func (p *UnifiedPersistence) RemoveTrustedDevice(fingerprint string) error {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 
-	delete(p.trustedDevices, ski)
+	delete(p.trustedDevices, fingerprint)
 	return p.saveToFile()
 }
 
@@ -201,7 +201,7 @@ func (p *UnifiedPersistence) loadFromFile() error {
 	// Load trusted devices
 	p.trustedDevices = make(map[string]api.ServiceIdentity)
 	for _, entry := range persistenceData.TrustedDevices {
-		p.trustedDevices[entry.SKI] = entry.ServiceIdentity
+		p.trustedDevices[entry.Fingerprint] = entry.ServiceIdentity
 	}
 
 	// Load complete ring buffer as saved by library
@@ -469,7 +469,7 @@ func (p *PairingHubReader) ServiceAutoTrustRemoved(identity api.ServiceIdentity,
 
 	// Remove from persistent storage if persistence is enabled
 	if p.persistence != nil {
-		if err := p.persistence.RemoveTrustedDevice(identity.SKI); err != nil {
+		if err := p.persistence.RemoveTrustedDevice(identity.Fingerprint); err != nil {
 			fmt.Printf("   ⚠️  Failed to remove trust data: %v\n", err)
 		} else {
 			fmt.Printf("   🗑️  Trust removed from persistent storage\n")
