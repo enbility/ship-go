@@ -220,7 +220,7 @@ func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
 		existingC = h.connectionForService(serviceForLookup)
 	}
 	if existingC != nil {
-		existingC.CloseConnection(true, 4500, "User close")
+		existingC.CloseConnection(true, 4500, string(model.ConnectionCloseReasonTypeRemovedconnection))
 	}
 }
 
