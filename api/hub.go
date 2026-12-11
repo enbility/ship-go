@@ -64,7 +64,7 @@ type HubInterface interface {
 	ServiceForIdentifier(ski string, fingerprint string) *ServiceDetails
 
 	// Sets the maximum number of simultaneous connections allowed
-	// A value of 0 or less will use the default of 10
+	// A value of 0 or less will use the default of 10. Trusted peers are not limited.
 	SetMaxConnections(maxConnections int)
 
 	// Calculate SHA-256 fingerprint of Hub's certificate
