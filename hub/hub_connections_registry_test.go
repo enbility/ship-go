@@ -373,6 +373,25 @@ func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_AddCuTimerS
 	// The timer logic is complex to test without access to private timer state
 }
 
+func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_CancelsLifetimeTimerInListenerMode() {
+	// Pairing spec §4.2 *1: an interrupted connection restarts the 15 minutes,
+	// also when the hub announces while configured as listener.
+	pairingService := mocks.NewShipPairingServiceInterface(s.T())
+	pairingService.EXPECT().Shutdown().Return().Maybe()
+	s.hub.pairingService = pairingService
+	s.hub.pairingConfig = &api.PairingConfig{Mode: api.PairingModeListener}
+
+	service, _ := api.NewServiceDetails(s.testSKI, "", s.testShipID)
+	service.SetTrusted(true)
+	require.True(s.T(), s.hub.addService(service))
+	s.hub.registerConnection(s.mockConnection)
+	s.hub.announcementLifetimeTracker.StartLifetimeTimer(s.testShipID, func(string) {})
+
+	s.hub.HandleConnectionClosed(s.mockConnection, true)
+
+	assert.False(s.T(), s.hub.announcementLifetimeTracker.IsTimerActive(s.testShipID))
+}
+
 func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_NonAddCuNoTimer() {
 	// Test that timer is not started for non-AddCu devices
 
