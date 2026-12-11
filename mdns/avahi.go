@@ -483,7 +483,7 @@ func (a *AvahiProvider) processAddedService(service avahi.Service, cb api.MdnsRe
 	}
 
 	// avahi does not keep the wire order of TXT strings, so "txtvers must be
-	// the first key" can only be enforced by the zeroconf provider
+	// the first key" (Pairing Service 5.4) is only enforced by the zeroconf provider
 
 	logging.Log().Trace("mdns: avahi - process add service:", service.Name, service.Type, service.Domain, service.Host, service.Address, service.Port, elements)
 

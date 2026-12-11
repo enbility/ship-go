@@ -95,7 +95,7 @@ func (z *ZeroconfSuite) Test_RestartAfterShutdown() {
 
 	// First cycle
 	z.sut.Start(api.PairingModeBoth, false, cb)
-	_, err := z.sut.AnnounceService(shipZeroConfServiceType, "restart-test-1", 4290, []string{"txtvers=1", "test=1"})
+	_, err := z.sut.AnnounceService(shipZeroConfServiceType, "restart-test-1", 4290, []string{"test=1"})
 	assert.Nil(z.T(), err)
 	time.Sleep(2 * time.Second)
 	z.sut.Shutdown()
@@ -107,7 +107,7 @@ func (z *ZeroconfSuite) Test_RestartAfterShutdown() {
 
 	// Second cycle - must work
 	z.sut.Start(api.PairingModeBoth, false, cb)
-	_, err = z.sut.AnnounceService(shipZeroConfServiceType, "restart-test-2", 4291, []string{"txtvers=1", "test=2"})
+	_, err = z.sut.AnnounceService(shipZeroConfServiceType, "restart-test-2", 4291, []string{"test=2"})
 	assert.Nil(z.T(), err)
 	time.Sleep(2 * time.Second)
 
@@ -134,7 +134,7 @@ func (z *ZeroconfSuite) Test_GoroutineLeakOnShutdown() {
 		provider.Start(api.PairingModeBoth, false, cb)
 
 		// Announce to ensure Browse goroutines are fully active
-		_, _ = provider.AnnounceService(shipZeroConfServiceType, fmt.Sprintf("leak-test-%d", i), 4292+i, []string{"txtvers=1", "test=leak"})
+		_, _ = provider.AnnounceService(shipZeroConfServiceType, fmt.Sprintf("leak-test-%d", i), 4292+i, []string{"test=leak"})
 		time.Sleep(1 * time.Second)
 
 		provider.Shutdown()
@@ -191,7 +191,7 @@ func (z *ZeroconfSuite) Test_ZeroConf() {
 	boolV = z.sut.Start(api.PairingModeListener, false, cb)
 	assert.Equal(z.T(), true, boolV)
 
-	instanceID, err := z.sut.AnnounceService(shipZeroConfServiceType, "dummytest", 4289, []string{"txtvers=1", "more=more"})
+	instanceID, err := z.sut.AnnounceService(shipZeroConfServiceType, "dummytest", 4289, []string{"more=more"})
 	assert.Nil(z.T(), err)
 	assert.NotEmpty(z.T(), instanceID)
 
@@ -211,7 +211,7 @@ func (z *ZeroconfSuite) Test_ZeroConf() {
 	z.mux.Unlock()
 	assert.Equal(z.T(), true, found)
 
-	instanceID2, err := z.sut.AnnounceService(shipZeroConfServiceType, "test", 4289, []string{"txtvers=1", "test=test"})
+	instanceID2, err := z.sut.AnnounceService(shipZeroConfServiceType, "test", 4289, []string{"test=test"})
 	assert.Nil(z.T(), err)
 	assert.NotEmpty(z.T(), instanceID2)
 
@@ -231,7 +231,7 @@ func (z *ZeroconfSuite) Test_ZeroConf() {
 	z.mux.Unlock()
 	assert.Equal(z.T(), true, found)
 
-	_, err = z.sut.AnnounceService(shipZeroConfServiceType, "", 4289, []string{"txtvers=1", "test=test"})
+	_, err = z.sut.AnnounceService(shipZeroConfServiceType, "", 4289, []string{"test=test"})
 	assert.NotNil(z.T(), err)
 
 	z.sut.UnannounceService("nonexistent")
@@ -482,7 +482,7 @@ func TestZeroconf_WithMockConnections(t *testing.T) {
 		}, 3*time.Second, 20*time.Millisecond, "browse client did not start querying over the mocked connection")
 	}
 
-	instanceID, err := sut.AnnounceService(shipZeroConfServiceType, "dummytest", 4289, []string{"txtvers=1", "more=more"})
+	instanceID, err := sut.AnnounceService(shipZeroConfServiceType, "dummytest", 4289, []string{"more=more"})
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
