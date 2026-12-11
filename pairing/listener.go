@@ -251,16 +251,16 @@ func (l *PairingListener) handlePairingRequest(txtRecord *api.ShipPairingTXT) bo
 	copy(secret, l.secret)
 	l.mux.RUnlock()
 
-	if err := l.crypto.ValidateDigest(secret, params, expectedDigest); err != nil {
-		logging.Log().Tracef("pairing listener: HMAC validation failed: %v", err)
-		l.notifyFailure(txtRecord.TrustId, txtRecord.TrustPar, err)
-		return true // Continue listening
-	}
-
-	// Check replay protection
+	// Replay check precedes the digest check per pairing spec section 9 steps 2 and 3
 	if l.history.HasSeenDigest(txtRecord.Alg, txtRecord.Digest) {
 		logging.Log().Trace("pairing listener: replay attack detected - digest already seen")
 		l.notifyFailure(txtRecord.TrustId, txtRecord.TrustPar, api.ErrReplayAttackDetected)
+		return true // Continue listening
+	}
+
+	if err := l.crypto.ValidateDigest(secret, params, expectedDigest); err != nil {
+		logging.Log().Tracef("pairing listener: HMAC validation failed: %v", err)
+		l.notifyFailure(txtRecord.TrustId, txtRecord.TrustPar, err)
 		return true // Continue listening
 	}
 

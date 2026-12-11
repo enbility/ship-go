@@ -229,7 +229,6 @@ func (suite *IntegrationTestSuite) TestReplayAttackPrevention() {
 	assert.NoError(suite.T(), err)
 
 	// Second attempt with same digest - should detect replay
-	suite.mockCrypto.EXPECT().ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).Return(nil).Once()
 	suite.mockHistoryA.EXPECT().HasSeenDigest(announcement.Alg, announcement.Digest).Return(true).Once() // Already seen - replay!
 	suite.mockHubA.EXPECT().OnPairingFailure(announcement.TrustId, announcement.TrustPar, api.ErrReplayAttackDetected).Return().Once()
 
