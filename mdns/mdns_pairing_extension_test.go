@@ -61,7 +61,7 @@ func (suite *MdnsPairingExtensionTestSuite) TestAnnouncePairingService() {
 	// Test announcing _shippairing._tcp service through real MdnsManager
 
 	// Set up mock expectation for this test - AnnounceService will be called with full service name
-	suite.mockProvider.EXPECT().AnnounceService("_shippairing._tcp", "v1.0-pairing#1", 4712, mock.AnythingOfType("[]string")).Return("1", nil).Once()
+	suite.mockProvider.EXPECT().AnnounceService("_shippairing._tcp", "v1.0-pairing#1", shipPairingZeroConfPort, mock.AnythingOfType("[]string")).Return("1", nil).Once()
 
 	txtRecord := &api.ShipPairingTXT{
 		TxtVers:    "1",
@@ -106,7 +106,7 @@ func (suite *MdnsPairingExtensionTestSuite) TestUnannouncePairingService() {
 
 	// Set up mock expectations for announce then unannounce
 	// AnnouncePairingService calls AnnounceService and returns the provider's instance ID
-	suite.mockProvider.EXPECT().AnnounceService("_shippairing._tcp", "v1.0-pairing#1", 4712, mock.AnythingOfType("[]string")).Return("provider-instance-id", nil).Once()
+	suite.mockProvider.EXPECT().AnnounceService("_shippairing._tcp", "v1.0-pairing#1", shipPairingZeroConfPort, mock.AnythingOfType("[]string")).Return("provider-instance-id", nil).Once()
 	// UnannouncePairingService takes provider's instance ID and passes it directly to UnannounceService
 	suite.mockProvider.EXPECT().UnannounceService("provider-instance-id").Return(nil).Once()
 
@@ -139,9 +139,9 @@ func (suite *MdnsPairingExtensionTestSuite) TestAnnouncePairingService_DoesNotRe
 	}
 
 	// First announce uses #1, second announce must use #2.
-	suite.mockProvider.EXPECT().AnnounceService("_shippairing._tcp", "v1.0-pairing#1", 4712, mock.AnythingOfType("[]string")).Return("provider-instance-id-1", nil).Once()
+	suite.mockProvider.EXPECT().AnnounceService("_shippairing._tcp", "v1.0-pairing#1", shipPairingZeroConfPort, mock.AnythingOfType("[]string")).Return("provider-instance-id-1", nil).Once()
 	suite.mockProvider.EXPECT().UnannounceService("provider-instance-id-1").Return(nil).Once()
-	suite.mockProvider.EXPECT().AnnounceService("_shippairing._tcp", "v1.0-pairing#2", 4712, mock.AnythingOfType("[]string")).Return("provider-instance-id-2", nil).Once()
+	suite.mockProvider.EXPECT().AnnounceService("_shippairing._tcp", "v1.0-pairing#2", shipPairingZeroConfPort, mock.AnythingOfType("[]string")).Return("provider-instance-id-2", nil).Once()
 
 	instanceID1, err := suite.sut.AnnouncePairingService(txtRecord)
 	assert.NoError(suite.T(), err)
@@ -227,8 +227,8 @@ func (suite *MdnsPairingExtensionTestSuite) TestDualServiceState() {
 	}
 
 	// Mock provider expectations for dual service
-	suite.mockProvider.EXPECT().AnnounceService(shipZeroConfServiceType, "v1.0", 4712, mock.AnythingOfType("[]string")).Return("1", nil).Once()                  // _ship._tcp
-	suite.mockProvider.EXPECT().AnnounceService(shipPairingZeroConfServiceType, "v1.0-pairing#1", 4712, mock.AnythingOfType("[]string")).Return("1", nil).Once() // _shippairing._tcp
+	suite.mockProvider.EXPECT().AnnounceService(shipZeroConfServiceType, "v1.0", 4712, mock.AnythingOfType("[]string")).Return("1", nil).Once()                                     // _ship._tcp
+	suite.mockProvider.EXPECT().AnnounceService(shipPairingZeroConfServiceType, "v1.0-pairing#1", shipPairingZeroConfPort, mock.AnythingOfType("[]string")).Return("1", nil).Once() // _shippairing._tcp
 
 	// Test 1: Announce _ship._tcp service (existing functionality)
 	err := suite.sut.AnnounceMdnsEntry()
