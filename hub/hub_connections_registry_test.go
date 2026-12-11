@@ -917,3 +917,21 @@ func (s *HubConnectionsRegistrySuite) Test_connectionForService_BackwardCompatib
 	conn = s.sut.connectionForService(emptySvc)
 	assert.Nil(s.T(), conn)
 }
+
+// Entries created by untrusted connections are removed on close, unless they carry pairing UI state
+func (s *HandleConnectionClosedTestSuite) TestHandleConnectionClosed_RemovesUntrustedEntry() {
+	untrusted, _ := api.NewServiceDetails(s.testSKI, "", "")
+	s.hub.addService(untrusted)
+	s.hub.registerConnection(s.mockConnection)
+
+	s.hub.HandleConnectionClosed(s.mockConnection, false)
+	assert.Nil(s.T(), s.hub.ServiceForIdentifier(s.testSKI, ""), "untrusted entry must be removed")
+
+	pending, _ := api.NewServiceDetails(s.otherSKI, "", "")
+	pending.ConnectionStateDetail().SetState(api.ConnectionStateReceivedPairingRequest)
+	s.hub.addService(pending)
+	s.hub.registerConnection(s.mockConnection2)
+
+	s.hub.HandleConnectionClosed(s.mockConnection2, false)
+	assert.NotNil(s.T(), s.hub.ServiceForIdentifier(s.otherSKI, ""), "entry with pairing state must be kept")
+}

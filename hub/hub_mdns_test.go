@@ -533,3 +533,27 @@ func TestReportMdnsEntries_CleanupWithNoPreviousEntries(t *testing.T) {
 }
 
 // Create tests the cover ReportMdnsEntries implementation
+
+// An untrusted known SKI must not arm a connection delay timer or attempt counter
+func TestReportMdnsEntries_UntrustedServiceNoTimer(t *testing.T) {
+	mockMdns := mocks.NewMdnsInterface(t)
+	hub := newMdnsTestHub(mockMdns)
+	mockHubReader := mocks.NewHubReaderInterface(t)
+	mockHubReader.EXPECT().VisibleRemoteMdnsServicesUpdated(mock.Anything).Maybe()
+	hub.hubReader = mockHubReader
+
+	ski := "2222222222222222222222222222222222222222"
+	service, err := api.NewServiceDetails(ski, "", "")
+	assert.NoError(t, err)
+	hub.remoteServices = append(hub.remoteServices, service)
+
+	hub.ReportMdnsEntries(map[string]*api.MdnsEntry{ski: {Ski: ski, Identifier: "x", Path: "/ship/", Host: "x", Port: 1}}, true)
+	defer hub.cancelConnectionDelayTimer(ski)
+
+	hub.muxTimers.Lock()
+	_, timer := hub.connectionDelayTimers[ski]
+	hub.muxTimers.Unlock()
+	_, counter := hub.getCurrentConnectionAttemptCounter(ski)
+	assert.False(t, timer, "delay timer armed")
+	assert.False(t, counter, "attempt counter created")
+}

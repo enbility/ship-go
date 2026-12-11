@@ -627,6 +627,28 @@ func (h *Hub) removeServiceEntry(target *api.ServiceDetails) {
 	}
 }
 
+// removeUntrustedServiceEntry removes target unless it is trusted or holds pairing UI state.
+// Checked under muxReg so a concurrent RegisterRemoteService keeps the entry.
+func (h *Hub) removeUntrustedServiceEntry(target *api.ServiceDetails) {
+	h.muxReg.Lock()
+	defer h.muxReg.Unlock()
+
+	if target.Trusted() {
+		return
+	}
+	switch target.ConnectionStateDetail().State() {
+	case api.ConnectionStateQueued, api.ConnectionStateReceivedPairingRequest:
+		return
+	}
+
+	for i, service := range h.remoteServices {
+		if service == target {
+			h.remoteServices = append(h.remoteServices[:i], h.remoteServices[i+1:]...)
+			return
+		}
+	}
+}
+
 // return the service for a trusted SHIP ID
 func (h *Hub) serviceForTrustedShipID(shipID string) *api.ServiceDetails {
 	h.muxReg.RLock()
