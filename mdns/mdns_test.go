@@ -1929,6 +1929,17 @@ func validPairingTXTRecord() *api.ShipPairingTXT {
 	}
 }
 
+func (s *MdnsSuite) Test_AnnouncePairingService_UnusedPort() {
+	provider := mocks.NewMdnsProviderInterface(s.T())
+	provider.EXPECT().Shutdown().Return().Maybe()
+	// the shippairing SRV record must not point at the SHIP port
+	provider.EXPECT().AnnounceService(shipPairingZeroConfServiceType, mock.Anything, shipPairingZeroConfPort, mock.Anything).Return("1", nil).Once()
+	s.sut.SetMdnsProvider(provider)
+
+	_, err := s.sut.AnnouncePairingService(validPairingTXTRecord())
+	assert.Nil(s.T(), err)
+}
+
 // Test_reannounceWithNewInterfaces_PairingReannouncement verifies that when interfaces
 // change, reannounceWithNewInterfaces re-announces OUR announced pairing services
 // (from pairingInstances) and does NOT touch discovered remote services (pairingEntries).
@@ -1944,7 +1955,7 @@ func (s *MdnsSuite) Test_reannounceWithNewInterfaces_PairingReannouncement() {
 
 	// Pairing service re-announcement — one call expected for our one announced instance
 	provider.EXPECT().
-		AnnounceService(shipPairingZeroConfServiceType, mock.Anything, mock.Anything, mock.Anything).
+		AnnounceService(shipPairingZeroConfServiceType, mock.Anything, shipPairingZeroConfPort, mock.Anything).
 		Return("new-pairing-id", nil).Once()
 
 	// Old pairing instance must be torn down after the new one is live (create-then-swap)

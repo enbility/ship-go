@@ -112,7 +112,7 @@ func (s *MultiplePairingIntegrationSuite) Test_BasicMultiInstance_UniqueInstance
 	s.mockProvider.EXPECT().AnnounceService(
 		shipPairingZeroConfServiceType,
 		mock.AnythingOfType("string"),
-		s.sut.port,
+		shipPairingZeroConfPort,
 		mock.AnythingOfType("[]string"),
 	).RunAndReturn(s.trackAnnouncement).Times(3)
 
@@ -204,14 +204,14 @@ func (s *MultiplePairingIntegrationSuite) Test_SelectiveUnannouncement_InstanceS
 	s.mockProvider.EXPECT().AnnounceService(
 		shipPairingZeroConfServiceType,
 		mock.AnythingOfType("string"),
-		s.sut.port,
+		shipPairingZeroConfPort,
 		mock.AnythingOfType("[]string"),
 	).Return("provider-instance-1", nil).Once()
 
 	s.mockProvider.EXPECT().AnnounceService(
 		shipPairingZeroConfServiceType,
 		mock.AnythingOfType("string"),
-		s.sut.port,
+		shipPairingZeroConfPort,
 		mock.AnythingOfType("[]string"),
 	).Return("provider-instance-2", nil).Once()
 
@@ -273,7 +273,7 @@ func (s *MultiplePairingIntegrationSuite) Test_InstanceCounter_FirstInstanceBase
 	s.mockProvider.EXPECT().AnnounceService(
 		shipPairingZeroConfServiceType,
 		mock.AnythingOfType("string"),
-		s.sut.port,
+		shipPairingZeroConfPort,
 		mock.AnythingOfType("[]string"),
 	).RunAndReturn(func(serviceType, serviceName string, port int, txt []string) (string, error) {
 		announcedServiceNames = append(announcedServiceNames, serviceName)
@@ -321,7 +321,7 @@ func (s *MultiplePairingIntegrationSuite) Test_ThreadSafety_ConcurrentAnnounceme
 	s.mockProvider.EXPECT().AnnounceService(
 		shipPairingZeroConfServiceType,
 		mock.AnythingOfType("string"),
-		s.sut.port,
+		shipPairingZeroConfPort,
 		mock.AnythingOfType("[]string"),
 	).RunAndReturn(s.trackAnnouncement).Times(totalAnnouncements)
 
@@ -410,7 +410,7 @@ func (s *MultiplePairingIntegrationSuite) Test_ServiceNameValidation_SHIPComplia
 	s.mockProvider.EXPECT().AnnounceService(
 		shipPairingZeroConfServiceType,
 		mock.AnythingOfType("string"),
-		s.sut.port,
+		shipPairingZeroConfPort,
 		mock.AnythingOfType("[]string"),
 	).RunAndReturn(func(serviceType, serviceName string, port int, txt []string) (string, error) {
 		capturedServiceNames = append(capturedServiceNames, serviceName)
@@ -458,14 +458,14 @@ func (s *MultiplePairingIntegrationSuite) Test_StateManagement_InternalConsisten
 	s.mockProvider.EXPECT().AnnounceService(
 		shipPairingZeroConfServiceType,
 		mock.AnythingOfType("string"),
-		s.sut.port,
+		shipPairingZeroConfPort,
 		mock.AnythingOfType("[]string"),
 	).Return("test-instance-1", nil).Once()
 
 	s.mockProvider.EXPECT().AnnounceService(
 		shipPairingZeroConfServiceType,
 		mock.AnythingOfType("string"),
-		s.sut.port,
+		shipPairingZeroConfPort,
 		mock.AnythingOfType("[]string"),
 	).Return("test-instance-2", nil).Once()
 
@@ -559,7 +559,7 @@ func (s *MultiplePairingIntegrationSuite) Test_CompleteScenario_AnnouncerMode() 
 	s.mockProvider.EXPECT().AnnounceService(
 		shipPairingZeroConfServiceType,
 		mock.AnythingOfType("string"),
-		s.sut.port,
+		shipPairingZeroConfPort,
 		mock.AnythingOfType("[]string"),
 	).RunAndReturn(s.trackAnnouncement).Times(4)
 

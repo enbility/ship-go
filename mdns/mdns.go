@@ -557,7 +557,7 @@ func (m *MdnsManager) reannounceWithNewInterfaces() {
 	m.announcedPairingsMux.Lock()
 	for _, entry := range m.announcedPairings {
 		txtArray := m.convertPairingTXTToArray(entry.txtRecord)
-		newProviderID, err := m.mdnsProvider.AnnounceService(shipPairingZeroConfServiceType, entry.serviceName, m.port, txtArray)
+		newProviderID, err := m.mdnsProvider.AnnounceService(shipPairingZeroConfServiceType, entry.serviceName, shipPairingZeroConfPort, txtArray)
 		if err != nil {
 			m.announcedPairingsMux.Unlock()
 			logging.Log().Debug("mdns: pairing re-announcement failed:", err)
@@ -1391,7 +1391,7 @@ func (m *MdnsManager) AnnouncePairingService(txtRecord *api.ShipPairingTXT) (str
 
 	txtArray := m.convertPairingTXTToArray(txtRecord)
 
-	providerID, err := provider.AnnounceService(shipPairingZeroConfServiceType, serviceName, m.port, txtArray)
+	providerID, err := provider.AnnounceService(shipPairingZeroConfServiceType, serviceName, shipPairingZeroConfPort, txtArray)
 	if err != nil {
 		logging.Log().Debug("mdns: AnnouncePairingService - provider.AnnounceService failed:", err)
 		return "", fmt.Errorf("failed to announce pairing service: %w", err)
