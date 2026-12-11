@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/enbility/ship-go/api"
 	"github.com/enbility/ship-go/mocks"
@@ -852,6 +854,32 @@ func (s *MdnsSuite) Test_AnnounceMdnsEntry_ValidationErrors() {
 	err = s.sut.AnnounceMdnsEntry()
 	assert.NotNil(s.T(), err)
 	assert.Contains(s.T(), err.Error(), "invalid port")
+
+	// SHIP 7.1 and 7.3.2 length limits
+	long := strings.Repeat("a", 64)
+	for _, tc := range []struct{ ski, id, name, msg string }{
+		{"testski", "shipid", long, "service name exceeds 63 bytes"},
+		{"testski", long, "serviceName", "identifier exceeds 63 bytes"},
+		{strings.Repeat("a", 400), "shipid", "serviceName", "TXT record exceeds 400 bytes"},
+	} {
+		s.sut = NewMDNS(tc.ski, "brand", "model", "EnergyManagementSystem",
+			"12345",
+			[]api.DeviceCategoryType{api.DeviceCategoryTypeEnergyManagementSystem},
+			tc.id, tc.name,
+			4729, nil, MdnsProviderSelectionAll)
+		s.sut.SetMdnsProvider(validProvider)
+
+		err = s.sut.AnnounceMdnsEntry()
+		assert.ErrorContains(s.T(), err, tc.msg)
+	}
+}
+
+func TestShortenString(t *testing.T) {
+	assert.Equal(t, "abc", shortenString("abc", 32))
+	// "ä" is 2 bytes; a cut at byte 32 would split the last one
+	s := shortenString("a"+strings.Repeat("ä", 20), 32)
+	assert.True(t, utf8.ValidString(s))
+	assert.Equal(t, "a"+strings.Repeat("ä", 15), s)
 }
 
 func (s *MdnsSuite) Test_AnnounceMdnsEntry_NoProvider() {
