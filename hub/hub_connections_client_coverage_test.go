@@ -285,7 +285,7 @@ func (s *HubConnectionsClientCoverageSuite) Test_ConnectFoundService_ErrorScenar
 
 	for _, tt := range tests {
 		s.Run(tt.name, func() {
-			err := s.hub.connectFoundService(service, tt.host, tt.port, tt.path)
+			err := s.hub.connectFoundService(service, "", tt.host, tt.port, tt.path)
 			assert.Error(s.T(), err)
 			// Don't check exact error message as it may vary by platform
 		})
@@ -315,7 +315,7 @@ func (s *HubConnectionsClientCoverageSuite) Test_ConnectFoundService_SkiAlreadyC
 
 	// Call connectFoundService - it should return nil immediately without attempting connection
 	// Using localhost with an invalid port to ensure no actual connection attempt succeeds
-	err := s.hub.connectFoundService(remoteService, "localhost", "9999", "/ship")
+	err := s.hub.connectFoundService(remoteService, "", "localhost", "9999", "/ship")
 
 	// Verify that no error is returned (early return with nil)
 	assert.NoError(s.T(), err, "connectFoundService should return nil when SKI is already connected")
@@ -475,7 +475,7 @@ func (s *HubConnectionsClientCoverageSuite) Test_ConnectFoundService_Certificate
 	s.hub.muxCon.RUnlock()
 
 	// Call connectFoundService - it should fail with certificate validation error
-	err = s.hub.connectFoundService(service, host, portStr, "/")
+	err = s.hub.connectFoundService(service, "", host, portStr, "/")
 
 	// Verify that the error is returned and contains the expected message
 	assert.Error(s.T(), err, "connectFoundService should return an error for invalid certificate SKI")
@@ -647,7 +647,7 @@ func (s *HubConnectionsClientCoverageSuite) Test_ConnectFoundService_Certificate
 		service.SetConnectionStateDetail(api.NewConnectionStateDetail(api.ConnectionStateTrusted, nil))
 
 		// Call connectFoundService - this will trigger the certificate expiration logging
-		_ = s.hub.connectFoundService(service, host, portStr, "/")
+		_ = s.hub.connectFoundService(service, "", host, portStr, "/")
 
 		// Verify that the certificate expiration logging occurred
 		output := logger.GetOutput()
@@ -707,7 +707,7 @@ func (s *HubConnectionsClientCoverageSuite) Test_ConnectFoundService_Certificate
 		service.SetConnectionStateDetail(api.NewConnectionStateDetail(api.ConnectionStateTrusted, nil))
 
 		// Call connectFoundService
-		_ = s.hub.connectFoundService(service, host, portStr, "/")
+		_ = s.hub.connectFoundService(service, "", host, portStr, "/")
 
 		// Verify that no logging occurred for valid certificate
 		output := logger.GetOutput()
@@ -1052,7 +1052,7 @@ func (s *HubConnectionsClientCoverageSuite) Test_ConnectFoundService_SuccessfulC
 	s.mockReader.EXPECT().ServiceUpdated(mock.AnythingOfType("api.ServiceIdentity")).Maybe()
 
 	// Call connectFoundService - this should successfully establish a connection
-	err = s.hub.connectFoundService(service, host, portStr, "/")
+	err = s.hub.connectFoundService(service, "", host, portStr, "/")
 
 	// The connection should be established without error
 	assert.NoError(s.T(), err, "connectFoundService should succeed")
@@ -1485,7 +1485,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_SkiAlreadyCon
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Connection will fail at WebSocket level (no server running)
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during WebSocket establishment
 	assert.Error(s.T(), err, "Should fail during WebSocket connection attempt")
@@ -1508,7 +1508,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLim
 	s.hub.connections["existingski"] = mockConn
 
 	// Act
-	err := s.hub.connectFoundService(service, "localhost", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "localhost", "19999", "/ship")
 
 	// Assert - Should return error for connection limit exceeded
 	assert.Error(s.T(), err, "Should return error when connection limit exceeded")
@@ -1556,7 +1556,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_InvalidHostPo
 	for _, tc := range testCases {
 		s.Run(tc.name, func() {
 			// Act
-			err := s.hub.connectFoundService(service, tc.host, tc.port, tc.path)
+			err := s.hub.connectFoundService(service, "", tc.host, tc.port, tc.path)
 
 			// Assert
 			assert.Error(s.T(), err, "Should return error for invalid host/port: %s", tc.name)
@@ -1602,7 +1602,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_WebSocketDial
 	for _, tc := range testCases {
 		s.Run(tc.name, func() {
 			// Act
-			err := s.hub.connectFoundService(service, tc.host, tc.port, tc.path)
+			err := s.hub.connectFoundService(service, "", tc.host, tc.port, tc.path)
 
 			// Assert
 			assert.Error(s.T(), err, "Should return error for WebSocket dial failure: %s", tc.name)
@@ -1631,7 +1631,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_PathVariation
 	for i, path := range testCases {
 		s.Run(fmt.Sprintf("Path_%d", i), func() {
 			// Act
-			err := s.hub.connectFoundService(service, "127.0.0.1", "19999", path)
+			err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", path)
 
 			// Assert - All should fail due to no server, but should not panic
 			assert.Error(s.T(), err, "Should return error for unreachable server with path: %s", path)
@@ -1644,7 +1644,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ServiceValida
 
 	// Test nil service - this will panic due to remoteService.SKI() call on nil
 	assert.Panics(s.T(), func() {
-		s.hub.connectFoundService(nil, "localhost", "19999", "/ship")
+		s.hub.connectFoundService(nil, "", "localhost", "19999", "/ship")
 	}, "Should panic for nil service")
 
 	// Test service with empty SKI and fingerprint (returns nil from NewServiceDetails)
@@ -1652,11 +1652,11 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ServiceValida
 	if emptyService == nil {
 		// NewServiceDetails returns nil for insufficient identifiers - test that this is handled
 		assert.Panics(s.T(), func() {
-			s.hub.connectFoundService(emptyService, "localhost", "19999", "/ship")
+			s.hub.connectFoundService(emptyService, "", "localhost", "19999", "/ship")
 		}, "Should panic for nil service returned by NewServiceDetails")
 	} else {
 		// If service was created, test normal connection failure
-		err := s.hub.connectFoundService(emptyService, "localhost", "19999", "/ship")
+		err := s.hub.connectFoundService(emptyService, "", "localhost", "19999", "/ship")
 		assert.Error(s.T(), err, "Should return error for service with limited identifiers")
 	}
 }
@@ -1690,7 +1690,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_NetworkTimeou
 	for _, tc := range testCases {
 		s.Run(tc.name, func() {
 			// Act
-			err := s.hub.connectFoundService(service, tc.host, tc.port, "/ship")
+			err := s.hub.connectFoundService(service, "", tc.host, tc.port, "/ship")
 
 			// Assert - Should fail quickly with connection refused
 			assert.Error(s.T(), err, "Should return error for connection refused: %s", tc.name)
@@ -1742,7 +1742,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ParameterVali
 	for _, tc := range testCases {
 		s.Run(tc.name, func() {
 			// Act
-			err := s.hub.connectFoundService(service, tc.host, tc.port, tc.path)
+			err := s.hub.connectFoundService(service, "", tc.host, tc.port, tc.path)
 
 			// Assert
 			assert.Error(s.T(), err, "Should return error for invalid parameters: %s", tc.name)
@@ -1762,7 +1762,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_CertificateVa
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Try to connect to unreachable host
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during WebSocket establishment (before certificate validation)
 	assert.Error(s.T(), err, "Should fail during WebSocket establishment")
@@ -1778,7 +1778,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_SKIUpdateLogi
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Connection will fail, but test that function handles empty SKI
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during WebSocket establishment
 	assert.Error(s.T(), err, "Should fail during connection establishment")
@@ -1796,7 +1796,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_FingerprintBa
 	require.True(s.T(), success, "Should add fingerprint-based service")
 
 	// Act
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during connection establishment
 	assert.Error(s.T(), err, "Should fail during connection establishment")
@@ -1825,7 +1825,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ServiceDetail
 
 	// The actual connection will fail due to test environment, but this documents
 	// the intended behavior for ServiceDetails registry updates
-	err := s.hub.connectFoundService(skiOnlyService, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(skiOnlyService, "", "127.0.0.1", "19999", "/ship")
 	assert.Error(s.T(), err, "Connection will fail in test environment")
 }
 
@@ -1838,7 +1838,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ServiceWithAl
 	require.True(s.T(), success, "Should add complete service")
 
 	// Act
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during connection establishment
 	assert.Error(s.T(), err, "Should fail during connection establishment")
@@ -1887,7 +1887,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ServiceIdenti
 			if service == nil {
 				// Test nil service handling - should panic
 				assert.Panics(s.T(), func() {
-					s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+					s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 				}, "Should panic for nil service from test case: %s", tc.name)
 			} else {
 				// Valid service - add it and test connection failure
@@ -1895,7 +1895,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ServiceIdenti
 				require.True(s.T(), success, "Should add service for test case: %s", tc.name)
 
 				// Use fast-failing address to avoid timeouts
-				err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+				err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 				if tc.expectError {
 					assert.Error(s.T(), err, "Should return error for test case: %s", tc.name)
@@ -1917,7 +1917,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_CertificateVa
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Connection will fail, but we're testing parameter passing
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during WebSocket establishment (before certificate validation)
 	assert.Error(s.T(), err, "Should fail during connection establishment")
@@ -1939,7 +1939,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLim
 	require.True(s.T(), success, "Should add service")
 
 	// Act
-	err := s.hub.connectFoundService(service, "localhost", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "localhost", "19999", "/ship")
 
 	// Assert - Should return error for zero limit
 	assert.Error(s.T(), err, "Should return error when connection limit is zero")
@@ -1961,7 +1961,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLim
 	require.True(s.T(), success, "Should add service")
 
 	// Act
-	err := s.hub.connectFoundService(service, "localhost", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "localhost", "19999", "/ship")
 
 	// Assert - Should return error for limit reached
 	assert.Error(s.T(), err, "Should return error when at connection limit")
@@ -1979,7 +1979,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLim
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Should pass limit check but fail at WebSocket level
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail at WebSocket level, not limit check
 	assert.Error(s.T(), err, "Should fail during WebSocket establishment")
@@ -2039,7 +2039,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionLim
 			require.True(s.T(), success, "Should add service")
 
 			// Act
-			err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+			err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 			// Assert
 			if tc.expectLimitError {
@@ -2069,7 +2069,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_DoubleConnect
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Connection will fail at WebSocket level
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during WebSocket establishment (before double connection check)
 	assert.Error(s.T(), err, "Should fail during WebSocket establishment")
@@ -2087,7 +2087,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_DoubleConnect
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Connection will fail at WebSocket level
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during WebSocket establishment
 	assert.Error(s.T(), err, "Should fail during WebSocket connection attempt")
@@ -2103,7 +2103,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_DoubleConnect
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Connection will fail at WebSocket level
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during WebSocket establishment
 	assert.Error(s.T(), err, "Should fail during WebSocket connection attempt")
@@ -2118,7 +2118,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_DoubleConnect
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Connection will fail before reaching double connection check
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during WebSocket establishment
 	assert.Error(s.T(), err, "Should fail during WebSocket establishment")
@@ -2135,7 +2135,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConnectionFlo
 	require.True(s.T(), success, "Should add service")
 
 	// Act
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should follow sequence:
 	// 1. isSkiConnected check (passes)
@@ -2169,7 +2169,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_NetworkUnreac
 	for i, host := range unreachableHosts {
 		s.Run(fmt.Sprintf("UnreachableHost_%d", i), func() {
 			// Act
-			err := s.hub.connectFoundService(service, host, fmt.Sprintf("199%d%d", i, i), "/ship")
+			err := s.hub.connectFoundService(service, "", host, fmt.Sprintf("199%d%d", i, i), "/ship")
 
 			// Assert
 			assert.Error(s.T(), err, "Should return error for unreachable host: %s", host)
@@ -2195,7 +2195,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_DNSResolution
 	for i, hostname := range invalidHostnames {
 		s.Run(fmt.Sprintf("InvalidHostname_%d", i), func() {
 			// Act
-			err := s.hub.connectFoundService(service, hostname, "19999", "/ship")
+			err := s.hub.connectFoundService(service, "", hostname, "19999", "/ship")
 
 			// Assert
 			assert.Error(s.T(), err, "Should return error for DNS resolution failure: %s", hostname)
@@ -2221,7 +2221,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_PortConnectio
 	for i, port := range refusedPorts {
 		s.Run(fmt.Sprintf("RefusedPort_%d", i), func() {
 			// Act
-			err := s.hub.connectFoundService(service, "127.0.0.1", port, "/ship")
+			err := s.hub.connectFoundService(service, "", "127.0.0.1", port, "/ship")
 
 			// Assert
 			assert.Error(s.T(), err, "Should return error for connection refused on port: %s", port)
@@ -2239,7 +2239,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_TLSHandshakeF
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Connect to address that won't have proper TLS
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during connection establishment
 	assert.Error(s.T(), err, "Should fail during connection/TLS establishment")
@@ -2255,7 +2255,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_WebSocketUpgr
 	require.True(s.T(), success, "Should add service")
 
 	// Act - Connection should fail
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail during connection establishment
 	assert.Error(s.T(), err, "Should fail during WebSocket upgrade")
@@ -2290,7 +2290,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_NetworkTimeou
 	for _, tc := range timeoutCases {
 		s.Run(tc.name, func() {
 			// Act
-			err := s.hub.connectFoundService(service, tc.host, tc.port, "/ship")
+			err := s.hub.connectFoundService(service, "", tc.host, tc.port, "/ship")
 
 			// Assert - Should fail quickly with connection refused
 			assert.Error(s.T(), err, "Should return connection refused error for: %s", tc.name)
@@ -2313,7 +2313,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ResourceClean
 	initialConnCount := len(s.hub.connections)
 
 	// Act - Connection should fail
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Should fail and not leave connections hanging
 	assert.Error(s.T(), err, "Should fail during WebSocket establishment")
@@ -2337,7 +2337,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ServiceStateA
 	initialFingerprint := service.Fingerprint()
 
 	// Act
-	err := s.hub.connectFoundService(service, "127.0.0.1", "19999", "/ship")
+	err := s.hub.connectFoundService(service, "", "127.0.0.1", "19999", "/ship")
 
 	// Assert - Service state should be unchanged after failure
 	assert.Error(s.T(), err, "Should fail during connection establishment")
@@ -2361,7 +2361,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_NoConnectionL
 
 	// Act - Multiple failed connection attempts
 	for i := 0; i < 3; i++ {
-		err := s.hub.connectFoundService(service, "127.0.0.1", fmt.Sprintf("808%d", i), "/ship")
+		err := s.hub.connectFoundService(service, "", "127.0.0.1", fmt.Sprintf("808%d", i), "/ship")
 		assert.Error(s.T(), err, "Attempt %d should fail", i)
 	}
 
@@ -2396,7 +2396,7 @@ func (s *ConnectFoundServiceUnitTestSuite) TestConnectFoundService_ConcurrentFai
 		wg.Add(1)
 		go func(index int) {
 			defer wg.Done()
-			errors[index] = s.hub.connectFoundService(services[index], "127.0.0.1", fmt.Sprintf("808%d", index), "/ship")
+			errors[index] = s.hub.connectFoundService(services[index], "", "127.0.0.1", fmt.Sprintf("808%d", index), "/ship")
 		}(i)
 	}
 
