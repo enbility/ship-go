@@ -177,28 +177,9 @@ func validateRemoteCertificate(remoteCerts []*x509.Certificate, expectedSKI, exp
 func (h *Hub) establishWebSocketConnection(host, port, path string, state *dialState, remoteService *api.ServiceDetails) (*websocket.Conn, error) {
 	dialer := h.createWebSocketDialer(state, remoteService)
 
-	hostPort := net.JoinHostPort(host, port)
-	address := fmt.Sprintf("wss://%s%s", hostPort, path)
+	// SHIP 10.2: present host, port and path exactly as discovered, so no retry without the path
+	address := fmt.Sprintf("wss://%s%s", net.JoinHostPort(host, port), path)
 	conn, resp, err := dialer.Dial(address, nil)
-	if err == nil {
-		defer resp.Body.Close()
-		return conn, nil
-	}
-
-	// an incoming connection took this attempt over, so do not open a second socket
-	if state != nil && state.wasSuperseded() {
-		return nil, err
-	}
-
-	// A rejected certificate is a property of the peer, not of the URL path - retrying
-	// without the path would only repeat the same failed handshake.
-	if errors.Is(err, errCertificateRejected) {
-		return nil, err
-	}
-
-	// Try without path if the first attempt failed
-	address = fmt.Sprintf("wss://%s", hostPort)
-	conn, resp, err = dialer.Dial(address, nil)
 	if err != nil {
 		return nil, err
 	}
