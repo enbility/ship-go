@@ -7,14 +7,11 @@ import (
 // validateTxtversOrder returns true if txt is empty or the first entry has
 // a key matching "txtvers" (case-insensitive per RFC 6763) with value "1".
 func validateTxtversOrder(txt []string) bool {
-	if len(txt) == 0 {
+	if len(txt) < 1 {
 		return true
 	}
 	key, value, ok := strings.Cut(txt[0], "=")
-	if !ok {
-		return false
-	}
-	return strings.EqualFold(key, "txtvers") && value == "1"
+	return ok && strings.EqualFold(key, "txtvers") && value == "1"
 }
 
 // parseTxt parses mDNS TXT entries into a key/value map.
