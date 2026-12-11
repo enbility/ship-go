@@ -172,3 +172,21 @@ func (s *HubConnectionsRetrySuite) Test_RegisterRemoteServiceResetsBackoff() {
 	s.sut.muxTimers.Unlock()
 	assert.False(s.T(), timerExists)
 }
+
+// Retry state is keyed by normalized SKI; a ServiceIdentity literal may carry
+// the SKI as printed (upper case, separators).
+func (s *HubConnectionsRetrySuite) Test_RegisterUnregister_ResetRetryStateForRawSKI() {
+	ski := "3333333333333333333333333333333333333333"
+	rawSKI := "3333 3333 3333 3333 3333 3333 3333 3333 3333 3333"
+
+	s.sut.increaseConnectionAttemptCounter(ski)
+	s.sut.UnregisterRemoteService(api.ServiceIdentity{SKI: rawSKI})
+	_, exists := s.sut.getCurrentConnectionAttemptCounter(ski)
+	assert.False(s.T(), exists, "unregister must reset the counter of the normalized SKI")
+
+	s.sut.hasStarted = true
+	s.sut.increaseConnectionAttemptCounter(ski)
+	s.sut.RegisterRemoteService(api.ServiceIdentity{SKI: rawSKI})
+	_, exists = s.sut.getCurrentConnectionAttemptCounter(ski)
+	assert.False(s.T(), exists, "register must reset the counter of the normalized SKI")
+}

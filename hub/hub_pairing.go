@@ -146,8 +146,8 @@ func (h *Hub) RegisterRemoteService(identity api.ServiceIdentity) {
 	// Registering expresses fresh connection intent, so drop an accumulated
 	// retry backoff: the delay ranges grow to 10-20s and would otherwise defer
 	// the attempt far beyond what a caller waiting for the connection expects.
-	h.cancelConnectionDelayTimer(identity.SKI)
-	h.removeConnectionAttemptCounter(identity.SKI)
+	h.cancelConnectionDelayTimer(service.SKI())
+	h.removeConnectionAttemptCounter(service.SKI())
 
 	// Pairing spec §4.3: registering trust in an addCu device expresses the
 	// pairing intent, so processing of addCu-requests must deactivate now —
@@ -186,7 +186,7 @@ func (h *Hub) RegisterRemoteService(identity api.ServiceIdentity) {
 
 // Remove pairing using ServiceIdentity
 func (h *Hub) UnregisterRemoteService(identity api.ServiceIdentity) {
-	ski := identity.SKI
+	ski := util.NormalizeSKI(identity.SKI)
 	var existingC api.ShipConnectionInterface
 	if service := h.serviceFor(identity); service != nil {
 		// Resolve before removing the entry: an identity without SKI only
