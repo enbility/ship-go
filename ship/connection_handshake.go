@@ -37,10 +37,12 @@ func (c *ShipConnection) ApproveIfPending() bool {
 
 	// Update state while holding lock
 	c.smeState = model.SmeHelloStateReadyInit
+	readyReceived := c.helloReadyReceived
 	c.mux.Unlock()
 
-	// Now handle state transitions without lock to avoid deadlock
-	c.stopTimerSafe()
+	// Now handle state transitions without lock to avoid deadlock. SME_HELLO_STATE_READY_INIT
+	// starts the Wait-For-Ready-Timer and deactivates the prolongation timers.
+	c.setHandshakeTimer(timeoutTimerTypeWaitForReady, getHelloInitTimeout())
 	c.handleState(false, nil)
 
 	// Validate connection health and trust state before completing handshake
@@ -50,7 +52,11 @@ func (c *ShipConnection) ApproveIfPending() bool {
 		return false
 	}
 
-	c.setAndHandleState(model.SmeHelloStateOk)
+	// SHIP 13.4.4.1.3: HELLO_OK only if the peer already sent ready, otherwise wait for it in
+	// SME_HELLO_STATE_READY_LISTEN
+	if readyReceived {
+		c.setAndHandleState(model.SmeHelloStateOk)
+	}
 
 	return true
 }

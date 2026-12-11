@@ -60,6 +60,8 @@ type ShipConnection struct {
 
 	lastReceivedWaitingValue time.Duration // required for Prolong-Request-Reply-Timer
 
+	helloReadyReceived bool // the peer sent SME "hello" phase ready while PENDING, guarded by mux
+
 	// prolongation requests accepted. Only the websocket read loop handles incoming
 	// messages, so this needs no lock.
 	acceptedProlongationRequests int

@@ -50,12 +50,46 @@ func (s *ConnectionHandshakeSuite) TestApprovePendingHandshake_ValidationSuccess
 
 	conn := NewConnectionHandler(infoProvider, wsDataWriter, ShipRoleServer, "localShipId", "remoteSKI", "remoteShipId")
 
-	// Test successful approval when validation passes
+	// Test successful approval when validation passes and the peer already sent ready
 	conn.smeState = model.SmeHelloStatePendingListen
+	conn.helloReadyReceived = true
 	conn.ApprovePendingHandshake()
 	// Allow time for state transitions to complete
 	time.Sleep(50 * time.Millisecond)
-	assert.Equal(s.T(), model.SmeProtHStateServerListenProposal, conn.smeState)
+	assert.Equal(s.T(), model.SmeProtHStateServerListenProposal, conn.getState())
+}
+
+// SHIP 13.4.4.1.3: without the peer's ready, approval waits for it in READY_LISTEN
+func (s *ConnectionHandshakeSuite) TestApprovePendingHandshake_WaitsForReady() {
+	infoProvider := mocks.NewShipConnectionInfoProviderInterface(s.T())
+	infoProvider.EXPECT().HandleShipHandshakeStateUpdate(mock.Anything, mock.Anything).Return().Maybe()
+	infoProvider.EXPECT().HandleConnectionClosed(mock.Anything, mock.Anything).Return().Maybe()
+	infoProvider.EXPECT().IsRemoteServiceForSKIPaired(mock.Anything).Return(true).Maybe()
+	infoProvider.EXPECT().AllowWaitingForTrust(mock.Anything).Return(true).Maybe()
+
+	wsDataWriter := mocks.NewWebsocketDataWriterInterface(s.T())
+	wsDataWriter.EXPECT().InitDataProcessing(mock.Anything).Return().Maybe()
+	wsDataWriter.EXPECT().WriteMessageToWebsocketConnection(mock.Anything).Return(nil).Maybe()
+	wsDataWriter.EXPECT().IsDataConnectionClosed().Return(false, nil).Maybe()
+	wsDataWriter.EXPECT().CloseDataConnection(mock.Anything, mock.Anything).Return().Maybe()
+
+	conn := NewConnectionHandler(infoProvider, wsDataWriter, ShipRoleServer, "localShipId", "remoteSKI", "remoteShipId")
+	conn.setState(model.SmeHelloStatePendingInit, nil)
+	conn.setState(model.SmeHelloStatePendingListen, nil)
+
+	assert.True(s.T(), conn.ApproveIfPending())
+	assert.Equal(s.T(), model.SmeHelloStateReadyListen, conn.getState())
+	_, running := conn.handshakeTimerRemaining(timeoutTimerTypeWaitForReady)
+	assert.True(s.T(), running)
+
+	ready, err := conn.shipMessage(model.MsgTypeControl, model.ConnectionHello{
+		ConnectionHello: model.ConnectionHelloType{Phase: model.ConnectionHelloPhaseTypeReady},
+	})
+	assert.Nil(s.T(), err)
+	conn.handleShipMessage(false, ready)
+	assert.Equal(s.T(), model.SmeProtHStateServerListenProposal, conn.getState())
+
+	conn.stopTimerSafe()
 }
 
 func (s *ConnectionHandshakeSuite) TestAbortPendingHandshake() {

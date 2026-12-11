@@ -168,6 +168,10 @@ func (c *ShipConnection) handshakeHello_PendingListen(timeout bool, message []by
 			return
 		}
 
+		c.mux.Lock()
+		c.helloReadyReceived = true
+		c.mux.Unlock()
+
 		c.stopTimerSafe()
 		c.handshakeHello_ReceivedWaiting(*hello.Waiting)
 
