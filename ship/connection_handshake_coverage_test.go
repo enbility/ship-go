@@ -123,7 +123,10 @@ func (s *ConnectionHandshakeCoverageSuite) Test_ApprovePendingHandshake_StateTra
 
 	for _, tt := range tests {
 		s.Run(tt.name, func() {
+			// a previous subtest's delayed close still reads the state
+			s.sut.mux.Lock()
 			s.sut.smeState = tt.initialState
+			s.sut.mux.Unlock()
 			tt.setupMocks()
 			tt.setupTracker()
 
@@ -134,7 +137,7 @@ func (s *ConnectionHandshakeCoverageSuite) Test_ApprovePendingHandshake_StateTra
 				time.Sleep(100 * time.Millisecond)
 			}
 
-			assert.Equal(s.T(), tt.expectedFinalState, s.sut.smeState)
+			assert.Equal(s.T(), tt.expectedFinalState, s.sut.getState())
 		})
 	}
 }
