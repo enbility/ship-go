@@ -228,19 +228,17 @@ func TestRingBufferHistoryProviderSaveToPersistence(t *testing.T) {
 		assert.Equal(t, "testdigest", savedEntries[0].Digest)
 	})
 
-	t.Run("SaveErrorContinuesOperation", func(t *testing.T) {
+	t.Run("SaveErrorRejectsRecord", func(t *testing.T) {
 		persistence := NewTestPersistence()
 		persistence.SetSaveError(errors.New("disk full"))
-		
+
 		provider, err := NewRingBufferHistoryProvider(10, persistence)
 		require.NoError(t, err)
-		
-		// Record a pairing - should handle save error gracefully
-		provider.RecordPairing("hmacSha256", "testdigest")
-		
-		// Verify in-memory state was updated despite save error
-		assert.True(t, provider.HasSeenDigest("hmacSha256", "testdigest"))
-		assert.Equal(t, 1, provider.next)
+
+		// An entry that could not be stored persistently must not count
+		assert.ErrorIs(t, provider.RecordPairing("hmacSha256", "testdigest"), api.ErrHistoryProviderFailed)
+		assert.False(t, provider.HasSeenDigest("hmacSha256", "testdigest"))
+		assert.Equal(t, 0, provider.next)
 	})
 
 	t.Run("LegacyProviderNoSave", func(t *testing.T) {

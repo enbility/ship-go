@@ -181,7 +181,7 @@ func (suite *ListenerTestSuite) TestValidatePairingRequest_ValidHMAC() {
 	// Mock pairing history recording
 	suite.mockHistory.EXPECT().
 		RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).
-		Return().
+		Return(nil).
 		Maybe()
 
 	// Note: ShouldAutoTrust removed - SHIP Pairing Service is autonomous
@@ -205,6 +205,23 @@ func (suite *ListenerTestSuite) TestValidatePairingRequest_ValidHMAC() {
 	// Verify listener stopped after accepting (per SHIP spec section 4.3)
 	status := suite.sut.GetListenerStatus()
 	assert.False(suite.T(), status.Active, "listener should stop after accepting pairing")
+}
+
+func (suite *ListenerTestSuite) TestValidatePairingRequest_RecordFailureRejects() {
+	txtRecord := suite.createValidTestTXTRecord()
+	txtRecord.ForId = suite.localService.ShipID()
+
+	suite.mockMdns.EXPECT().SearchPairingServices(mock.AnythingOfType("func(*api.ShipPairingTXT) bool")).Return(nil).Once()
+	assert.NoError(suite.T(), suite.sut.StartListening(context.Background(), suite.testSecret))
+
+	suite.mockHistory.EXPECT().HasSeenDigest(api.AlgorithmHMACSHA256, txtRecord.Digest).Return(false).Once()
+	suite.mockCrypto.EXPECT().ValidateDigest(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+	suite.mockHistory.EXPECT().RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).Return(api.ErrHistoryProviderFailed).Once()
+	suite.mockHub.EXPECT().OnPairingFailure(txtRecord.TrustId, txtRecord.TrustPar, api.ErrHistoryProviderFailed).Return().Once()
+
+	assert.True(suite.T(), suite.sut.handlePairingRequest(txtRecord), "should continue listening when the digest cannot be stored")
+	assert.True(suite.T(), suite.sut.GetListenerStatus().Active)
+	suite.mockHub.AssertNotCalled(suite.T(), "OnPairingSuccess", mock.Anything, mock.Anything)
 }
 
 func (suite *ListenerTestSuite) TestValidatePairingRequest_InvalidHMAC() {
@@ -308,7 +325,7 @@ func (suite *ListenerTestSuite) TestMdnsDiscovery_ForOurDevice() {
 	// Mock the autonomous validation chain for successful pairing
 	suite.mockCrypto.EXPECT().ValidateDigest(mock.AnythingOfType("api.PairingSecret"), mock.AnythingOfType("api.HMACParams"), mock.AnythingOfType("[]uint8")).Return(nil).Maybe()
 	suite.mockHistory.EXPECT().HasSeenDigest(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(false).Maybe()
-	suite.mockHistory.EXPECT().RecordPairing(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return().Maybe()
+	suite.mockHistory.EXPECT().RecordPairing(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return(nil).Maybe()
 	// Note: ShouldAutoTrust removed - autonomous acceptance
 	suite.mockHub.EXPECT().OnPairingSuccess(mock.AnythingOfType("string"), mock.AnythingOfType("string")).Return().Maybe()
 
@@ -623,7 +640,7 @@ func (suite *ListenerTestSuite) TestAddCuDeviceReplacement_NewDeviceAfterTimeout
 	// Mock pairing history recording
 	suite.mockHistory.EXPECT().
 		RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).
-		Return().
+		Return(nil).
 		Maybe()
 
 	// Mock successful trust establishment - this triggers trust replacement in hub
@@ -678,7 +695,7 @@ func (suite *ListenerTestSuite) TestAddCuDeviceReplacement_SameDeviceRepairing_S
 	// Mock pairing history recording
 	suite.mockHistory.EXPECT().
 		RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).
-		Return().
+		Return(nil).
 		Maybe()
 
 	// Mock successful trust establishment
@@ -770,7 +787,7 @@ func (suite *ListenerTestSuite) TestAddCuDeviceReplacement_NoExistingDevice_Shou
 
 	suite.mockHistory.EXPECT().
 		RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).
-		Return().
+		Return(nil).
 		Maybe()
 
 	suite.mockHub.EXPECT().
@@ -969,7 +986,7 @@ func (suite *ListenerTestSuite) TestProcessPendingEntries_SingleValidRecord_Shou
 
 	suite.mockHistory.EXPECT().
 		RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).
-		Return().
+		Return(nil).
 		Maybe()
 
 	suite.mockHub.EXPECT().
@@ -1029,7 +1046,7 @@ func (suite *ListenerTestSuite) TestProcessPendingEntries_MultipleValidRecords_S
 
 	suite.mockHistory.EXPECT().
 		RecordPairing(api.AlgorithmHMACSHA256, mock.Anything).
-		Return().
+		Return(nil).
 		Maybe()
 
 	suite.mockHub.EXPECT().
@@ -1087,7 +1104,7 @@ func (suite *ListenerTestSuite) TestProcessPendingEntries_MixValidInvalidRecords
 
 	suite.mockHistory.EXPECT().
 		RecordPairing(api.AlgorithmHMACSHA256, validRecord.Digest).
-		Return().
+		Return(nil).
 		Maybe()
 
 	suite.mockHub.EXPECT().
@@ -1242,7 +1259,7 @@ func (suite *ListenerTestSuite) TestStartListening_EvaluatesCurrentRecords() {
 		Return(nil).
 		Once()
 	mockHistory.EXPECT().HasSeenDigest(api.AlgorithmHMACSHA256, txtRecord.Digest).Return(false).Once()
-	mockHistory.EXPECT().RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).Return().Once()
+	mockHistory.EXPECT().RecordPairing(api.AlgorithmHMACSHA256, txtRecord.Digest).Return(nil).Once()
 
 	accepted := make(chan struct{})
 	mockHub.EXPECT().OnPairingSuccess(txtRecord.TrustId, txtRecord.TrustPar).Return().Once().

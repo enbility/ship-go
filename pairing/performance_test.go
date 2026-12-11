@@ -51,7 +51,7 @@ func (t *TestRingBuffer) HasSeenDigest(alg, digest string) bool {
 	return false
 }
 
-func (t *TestRingBuffer) RecordPairing(alg, digest string) {
+func (t *TestRingBuffer) RecordPairing(alg, digest string) error {
 	t.mux.Lock()
 	defer t.mux.Unlock()
 
@@ -65,6 +65,7 @@ func (t *TestRingBuffer) RecordPairing(alg, digest string) {
 	if t.next >= t.maxSize {
 		t.next = 0
 	}
+	return nil
 }
 
 // PerformanceTestSuite contains performance and stress tests for SHIP pairing components
