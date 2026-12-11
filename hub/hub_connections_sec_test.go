@@ -296,7 +296,7 @@ func TestSpoofedServerCertificateAbortsTlsHandshake(t *testing.T) {
 			certificate, service := tt.setup(t)
 			server := startCertificateTestServer(t, certificate)
 
-			err := hub.connectFoundService(service, server.host, server.port, "/ship/")
+			err := hub.connectFoundService(service, "", server.host, server.port, "/ship/")
 
 			require.Error(t, err, "the server certificate must fail the connection")
 			assert.ErrorIs(t, err, errCertificateRejected)
@@ -324,7 +324,7 @@ func TestSpoofedServerCertificateAbortsTlsHandshake(t *testing.T) {
 		service := newRemoteService(t, trustedSKI, certificateFingerprint(t, trusted), "")
 		server := startCertificateTestServer(t, trusted)
 
-		conn, err := hub.establishWebSocketConnection(server.host, server.port, "/ship/", nil, service)
+		conn, err := hub.establishWebSocketConnection("", server.host, server.port, "/ship/", nil, service)
 		require.NoError(t, err)
 		_ = conn.Close()
 
@@ -445,4 +445,33 @@ func TestVerifyServerCertificateHook(t *testing.T) {
 		err := verify(validCert.Certificate, nil)
 		assert.ErrorIs(t, err, errCertificateRejected)
 	})
+}
+
+// SHIP 9.4 / 10.1: the IP fallback still sends the mDNS host name as SNI, without the trailing dot.
+func TestIPDialSendsHostNameAsSNI(t *testing.T) {
+	serverCert, serverSKI, _ := legitimateCertificate(t, "server")
+
+	sni := make(chan string, 1)
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.TLS = &tls.Config{
+		Certificates: []tls.Certificate{serverCert},
+		ClientAuth:   tls.RequireAnyClientCert,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			select {
+			case sni <- state.ServerName:
+			default:
+			}
+			return nil
+		},
+	}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	addr := server.Listener.Addr().(*net.TCPAddr)
+	entry := &api.MdnsEntry{Host: "peer.local.", Port: addr.Port, Addresses: []net.IP{addr.IP}, Path: "/ship/"}
+
+	hub := newSecTestHub(t)
+	hub.tryConnectionViaAddresses(newRemoteService(t, serverSKI, "", ""), entry)
+
+	assert.Equal(t, "peer.local", <-sni)
 }

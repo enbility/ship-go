@@ -700,7 +700,7 @@ func (d *dutHub) trust(t *testing.T, peerSKI string) *api.ServiceDetails {
 func (d *dutHub) dial(service *api.ServiceDetails, host, port string) <-chan error {
 	done := make(chan error, 1)
 	go func() {
-		done <- d.connectFoundService(service, host, port, "/ship/")
+		done <- d.connectFoundService(service, "", host, port, "/ship/")
 	}()
 	return done
 }

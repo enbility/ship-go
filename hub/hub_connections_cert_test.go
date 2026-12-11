@@ -59,7 +59,7 @@ func TestConnectFoundServiceCertificateValidation(t *testing.T) {
 		service.SetShipID("test-ship-id")
 
 		// Attempt connection - should fail due to no peer certificates
-		err := hub.connectFoundService(service, host, port, "")
+		err := hub.connectFoundService(service, "", host, port, "")
 
 		// The error might be from TLS handshake or from our check
 		// Either way, connection should fail
@@ -123,7 +123,7 @@ func TestConnectFoundServiceCertificateValidation(t *testing.T) {
 		service.SetShipID("test-ship-id")
 
 		// Attempt connection - should fail due to missing SubjectKeyId
-		err = hub.connectFoundService(service, host, port, "")
+		err = hub.connectFoundService(service, "", host, port, "")
 
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "no SKI in certificate")
@@ -176,7 +176,7 @@ func TestConnectFoundServiceCertificateValidation(t *testing.T) {
 		service.SetShipID("test-ship-id")
 
 		// Attempt connection - should fail due to SKI mismatch
-		err = hub.connectFoundService(service, host, port, "")
+		err = hub.connectFoundService(service, "", host, port, "")
 
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "SKI mismatch")
