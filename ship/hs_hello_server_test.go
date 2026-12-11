@@ -424,8 +424,6 @@ func (s *HelloSuite) Test_PendingListen_PhaseInvalid() {
 }
 
 func (s *HelloSuite) Test_PendingListen_Timeout() {
-	s.mockShipInfo.EXPECT().AllowWaitingForTrust(mock.Anything).Return(false)
-
 	s.sut.setState(model.SmeHelloStatePendingInit, nil) // inits the timer
 	s.sut.setState(model.SmeHelloStatePendingListen, nil)
 
@@ -442,11 +440,10 @@ func (s *HelloSuite) Test_PendingListen_Timeout_Failure() {
 	s.sut.setState(model.SmeHelloStatePendingInit, nil) // inits the timer
 	s.sut.setState(model.SmeHelloStatePendingListen, nil)
 
-	s.sut.setHandshakeTimerType(timeoutTimerTypeSendProlongationRequest)
 	s.setWSReturnError()
 
 	// speed up the test by running the method directly, the timer is already checked
-	s.sut.handshakeHello_PendingTimeout()
+	s.sut.handshakeHello_PendingTimeout(timeoutTimerTypeSendProlongationRequest)
 
 	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
 	assert.NotNil(s.T(), s.lastMessage())
@@ -458,16 +455,20 @@ func (s *HelloSuite) Test_PendingListen_Timeout_WaitingValueZero() {
 	s.sut.setState(model.SmeHelloStatePendingInit, nil) // inits the timer
 	s.sut.setState(model.SmeHelloStatePendingListen, nil)
 
-	s.sut.setHandshakeTimerType(timeoutTimerTypeSendProlongationRequest)
-
 	// speed up the test by running the method directly, the timer is already checked
-	s.sut.handshakeHello_PendingTimeout()
+	s.sut.handshakeHello_PendingTimeout(timeoutTimerTypeSendProlongationRequest)
 
 	assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState())
 	assert.NotNil(s.T(), s.lastMessage())
+
+	// SHIP 13.4.4.1.3: without a received "waiting", 1.1 times the Wait-For-Ready-Timer
+	remaining, running := s.sut.handshakeTimerRemaining(timeoutTimerTypeProlongRequestReply)
+	assert.True(s.T(), running)
+	assert.Greater(s.T(), remaining, getHelloInitTimeout())
 }
 
-func (s *HelloSuite) Test_PendingListen_Timeout_Prolongation() {
+// SHIP 13.4.4.1.3 PENDING_TIMEOUT: an expired Wait-For-Ready-Timer aborts, also while waiting for trust
+func (s *HelloSuite) Test_PendingListen_Timeout_WaitingForTrust() {
 	s.mockShipInfo.EXPECT().AllowWaitingForTrust(mock.Anything).Return(true).Maybe()
 
 	s.sut.setState(model.SmeHelloStatePendingInit, nil) // inits the timer
@@ -476,11 +477,11 @@ func (s *HelloSuite) Test_PendingListen_Timeout_Prolongation() {
 	// speed up the test by running the method directly, the timer is already checked
 	s.sut.handshakeHello_PendingListen(true, nil)
 
-	assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState())
+	assert.Equal(s.T(), model.SmeHelloStateAbortDone, s.sut.getState())
 	assert.NotNil(s.T(), s.lastMessage())
 }
 
-func (s *HelloSuite) Test_PendingListen_Timeout_Prolongation_Failure() {
+func (s *HelloSuite) Test_PendingListen_Timeout_WaitingForTrust_Failure() {
 	s.mockShipInfo.EXPECT().AllowWaitingForTrust(mock.Anything).Return(true).Maybe()
 
 	s.sut.setState(model.SmeHelloStatePendingInit, nil) // inits the timer
@@ -535,7 +536,12 @@ func (s *HelloSuite) Test_PendingListen_ReadyWaiting() {
 
 	s.sut.handleShipMessage(false, msg)
 
-	assert.Equal(s.T(), true, s.sut.getHandshakeTimerRunning())
+	// SHIP 13.4.4.1.3 PENDING_LISTEN rule 2: the peer is ready, so only the
+	// Send-Prolongation-Request-Timer runs
+	_, running := s.sut.handshakeTimerRemaining(timeoutTimerTypeWaitForReady)
+	assert.False(s.T(), running)
+	_, running = s.sut.handshakeTimerRemaining(timeoutTimerTypeSendProlongationRequest)
+	assert.True(s.T(), running)
 	assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState())
 }
 
@@ -579,8 +585,40 @@ func (s *HelloSuite) Test_PendingListen_PendingWaiting() {
 
 	s.sut.handleShipMessage(false, msg)
 
-	assert.Equal(s.T(), true, s.sut.getHandshakeTimerRunning())
+	// SHIP 13.4.4.1.3 PENDING_LISTEN rule 3: the Wait-For-Ready-Timer keeps running
+	_, running := s.sut.handshakeTimerRemaining(timeoutTimerTypeWaitForReady)
+	assert.True(s.T(), running)
+	_, running = s.sut.handshakeTimerRemaining(timeoutTimerTypeSendProlongationRequest)
+	assert.True(s.T(), running)
 	assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState())
+}
+
+// a peer's "waiting" value is capped, so it cannot overflow or hold the connection indefinitely
+func (s *HelloSuite) Test_PendingListen_PendingWaitingCapped() {
+	s.mockShipInfo.EXPECT().AllowWaitingForTrust(mock.Anything).Return(true).Maybe()
+
+	limit := getHelloInitTimeout() + 2*getHelloIncTimeout()
+
+	for _, waiting := range []uint{1_000_000_000_000, 9_300_000_000_000, 99_999_999_999_999_999} {
+		s.sut.setState(model.SmeHelloStatePendingInit, nil) // inits the timer
+		s.sut.setState(model.SmeHelloStatePendingListen, nil)
+
+		msg, err := s.sut.shipMessage(model.MsgTypeControl, model.ConnectionHello{
+			ConnectionHello: model.ConnectionHelloType{
+				Phase:   model.ConnectionHelloPhaseTypePending,
+				Waiting: util.Ptr(waiting),
+			},
+		})
+		assert.Nil(s.T(), err)
+
+		s.sut.handleShipMessage(false, msg)
+
+		assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState(), "waiting %d", waiting)
+		assert.Equal(s.T(), limit, s.sut.lastReceivedWaitingValue, "waiting %d", waiting)
+		remaining, ok := s.sut.handshakeTimerRemaining(timeoutTimerTypeSendProlongationRequest)
+		assert.True(s.T(), ok, "waiting %d", waiting)
+		assert.LessOrEqual(s.T(), remaining, limit, "waiting %d", waiting)
+	}
 }
 
 func (s *HelloSuite) Test_PendingListen_PendingProlongation() {
@@ -598,11 +636,25 @@ func (s *HelloSuite) Test_PendingListen_PendingProlongation() {
 	assert.Nil(s.T(), err)
 	assert.NotNil(s.T(), msg)
 
+	initial, _ := s.sut.handshakeTimerRemaining(timeoutTimerTypeWaitForReady)
+
 	s.sut.handleShipMessage(false, msg)
 
-	assert.Equal(s.T(), true, s.sut.getHandshakeTimerRunning())
 	assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState())
-	assert.NotNil(s.T(), s.lastMessage())
+
+	// SHIP 13.4.4.1.3 PENDING_LISTEN rule 4: the Wait-For-Ready-Timer is increased by T_hello_inc
+	// and its time left is announced
+	remaining, running := s.sut.handshakeTimerRemaining(timeoutTimerTypeWaitForReady)
+	assert.True(s.T(), running)
+	assert.InDelta(s.T(), initial+getHelloIncTimeout(), remaining, float64(100*time.Millisecond))
+
+	var hello model.ConnectionHello
+	assert.Nil(s.T(), s.sut.processShipJsonMessage(s.lastMessage(), &hello))
+	assert.Equal(s.T(), model.ConnectionHelloPhaseTypePending, hello.ConnectionHello.Phase)
+	if assert.NotNil(s.T(), hello.ConnectionHello.Waiting) {
+		announced := time.Duration(*hello.ConnectionHello.Waiting) * time.Millisecond
+		assert.InDelta(s.T(), remaining, announced, float64(100*time.Millisecond))
+	}
 }
 
 func (s *HelloSuite) Test_HelloSend_Failure() {
@@ -637,7 +689,7 @@ func (s *HelloSuite) Test_PendingListen_ReadyWaitingBelowMinimum() {
 	helloMsg := model.ConnectionHello{
 		ConnectionHello: model.ConnectionHelloType{
 			Phase:   model.ConnectionHelloPhaseTypeReady,
-			Waiting: util.Ptr(uint(500)), // Below tHelloProlongMin (1000ms)
+			Waiting: util.Ptr(uint((tHelloProlongMin / 2).Milliseconds())),
 		},
 	}
 
@@ -647,7 +699,44 @@ func (s *HelloSuite) Test_PendingListen_ReadyWaitingBelowMinimum() {
 
 	s.sut.handshakeHello_PendingListen(false, msg)
 
-	assert.Equal(s.T(), model.SmeHelloStateAbortDone, s.sut.getState())
+	// SHIP 13.4.4.1.3: the Send-Prolongation-Request-Timer stays deactivated, the handshake goes on
+	assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState())
+	_, running := s.sut.handshakeTimerRemaining(timeoutTimerTypeSendProlongationRequest)
+	assert.False(s.T(), running)
+}
+
+// SHIP 13.4.4.1.3 PENDING_LISTEN rules 2b and 3b: from T_hello_prolong_thr_inc on, the
+// Send-Prolongation-Request-Timer runs T_hello_prolong_waiting_gap short of "waiting"
+func (s *HelloSuite) Test_PendingListen_ReceivedWaiting() {
+	s.mockShipInfo.EXPECT().AllowWaitingForTrust(mock.Anything).Return(true).Maybe()
+
+	for _, phase := range []model.ConnectionHelloPhaseType{model.ConnectionHelloPhaseTypeReady, model.ConnectionHelloPhaseTypePending} {
+		for _, waiting := range []time.Duration{tHelloProlongThrInc - time.Millisecond, tHelloProlongThrInc + getHelloInitTimeout()} {
+			s.sut.setState(model.SmeHelloStatePendingInit, nil) // inits the timer
+			s.sut.setState(model.SmeHelloStatePendingListen, nil)
+
+			msg, err := s.sut.shipMessage(model.MsgTypeControl, model.ConnectionHello{
+				ConnectionHello: model.ConnectionHelloType{
+					Phase:   phase,
+					Waiting: util.Ptr(uint(waiting.Milliseconds())),
+				},
+			})
+			assert.Nil(s.T(), err)
+
+			s.sut.handleShipMessage(false, msg)
+
+			assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState(), "%s %v", phase, waiting)
+			assert.Equal(s.T(), waiting, s.sut.lastReceivedWaitingValue, "%s %v", phase, waiting)
+
+			remaining, running := s.sut.handshakeTimerRemaining(timeoutTimerTypeSendProlongationRequest)
+			if waiting < tHelloProlongThrInc {
+				assert.False(s.T(), running, "%s %v", phase, waiting)
+				continue
+			}
+			assert.True(s.T(), running, "%s %v", phase, waiting)
+			assert.InDelta(s.T(), waiting-tHelloProlongWaitingGap, remaining, float64(50*time.Millisecond), "%s %v", phase, waiting)
+		}
+	}
 }
 
 func (s *HelloSuite) Test_PendingListen_PendingWaitingBelowMinimum() {
@@ -658,7 +747,7 @@ func (s *HelloSuite) Test_PendingListen_PendingWaitingBelowMinimum() {
 	helloMsg := model.ConnectionHello{
 		ConnectionHello: model.ConnectionHelloType{
 			Phase:   model.ConnectionHelloPhaseTypePending,
-			Waiting: util.Ptr(uint(300)), // Below tHelloProlongMin (1000ms)
+			Waiting: util.Ptr(uint((tHelloProlongMin / 2).Milliseconds())),
 		},
 	}
 
@@ -668,7 +757,10 @@ func (s *HelloSuite) Test_PendingListen_PendingWaitingBelowMinimum() {
 
 	s.sut.handshakeHello_PendingListen(false, msg)
 
-	assert.Equal(s.T(), model.SmeHelloStateAbortDone, s.sut.getState())
+	// SHIP 13.4.4.1.3: the Send-Prolongation-Request-Timer stays deactivated, the handshake goes on
+	assert.Equal(s.T(), model.SmeHelloStatePendingListen, s.sut.getState())
+	_, running := s.sut.handshakeTimerRemaining(timeoutTimerTypeSendProlongationRequest)
+	assert.False(s.T(), running)
 }
 
 func (s *HelloSuite) Test_PendingListen_PendingProlongationRequestSendError() {

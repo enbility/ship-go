@@ -52,9 +52,17 @@ type ShipConnection struct {
 	handshakeTimerRunning  bool          // For test assertions only
 	handshakeTimerDeadline time.Time     // When the running timer expires, to tell the time left on it
 
+	// SHIP 13.4.4.1.3: the Send-Prolongation-Request-Timer or Prolongation-Request-Reply-Timer of
+	// state PENDING, which run alongside the Wait-For-Ready-Timer. Guarded by handshakeTimerMux.
+	prolongTimer         *time.Timer
+	prolongTimerType     timeoutTimerType
+	prolongTimerDeadline time.Time
+
 	lastReceivedWaitingValue time.Duration // required for Prolong-Request-Reply-Timer
 
-	// prolongation requests accepted in state READY. Only the websocket read loop handles incoming
+	helloReadyReceived bool // the peer sent SME "hello" phase ready while PENDING, guarded by mux
+
+	// prolongation requests accepted. Only the websocket read loop handles incoming
 	// messages, so this needs no lock.
 	acceptedProlongationRequests int
 
