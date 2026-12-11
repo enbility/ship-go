@@ -21,6 +21,7 @@ import (
 	"github.com/enbility/ship-go/api"
 	"github.com/enbility/ship-go/cert"
 	"github.com/enbility/ship-go/mocks"
+	"github.com/enbility/ship-go/model"
 )
 
 // CompositeMdnsMock combines both MdnsInterface and MdnsPairingInterface
@@ -2859,6 +2860,30 @@ func (suite *EnablePairingListenerTestSuite) TestUnregisterRemoteService_Removes
 
 	assert.Nil(suite.T(), suite.sut.ServiceForIdentifier("looseski01", ""),
 		"Entry must be removed even when the identity spells identifiers differently")
+}
+
+func (suite *EnablePairingListenerTestSuite) TestUnregisterRemoteService_IdentityWithoutSKIClosesConnection() {
+	// Pairing spec §4.3 2.b / §10.4: removing trust must drop the live
+	// connection, also when the identity (e.g. an addCu device) has no SKI.
+	fingerprint := strings.Repeat("AB", 32)
+	service, err := api.NewServiceDetails("noskiconnski", fingerprint, "nosk-ship-id")
+	suite.Require().NoError(err)
+	service.SetTrusted(true)
+	suite.sut.remoteServices = append(suite.sut.remoteServices, service)
+
+	conn := mocks.NewShipConnectionInterface(suite.T())
+	// SHIP 13.4.8.1.1: trust removal is announced as "removedConnection"
+	conn.EXPECT().CloseConnection(true, 4500, string(model.ConnectionCloseReasonTypeRemovedconnection)).Return().Once()
+	suite.sut.connections["noskiconnski"] = conn
+	suite.sut.increaseConnectionAttemptCounter("noskiconnski")
+
+	suite.mockHubReader.EXPECT().ServicePairingDetailUpdate(mock.Anything, mock.Anything).Return().Once()
+
+	suite.sut.UnregisterRemoteService(api.NewServiceIdentity("", fingerprint, "nosk-ship-id"))
+	delete(suite.sut.connections, "noskiconnski") // the mock does not unregister itself
+
+	_, exists := suite.sut.getCurrentConnectionAttemptCounter("noskiconnski")
+	assert.False(suite.T(), exists, "attempt counter must be removed for the stored SKI")
 }
 
 func (suite *EnablePairingListenerTestSuite) Test_removeService_EmptyIdentifiersRemoveNothing() {
