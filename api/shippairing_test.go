@@ -143,6 +143,30 @@ func (suite *ShipPairingTestSuite) TestShipPairingTXT_FromMap_Valid() {
 	assert.Equal(suite.T(), "hmacSha256", txt.Alg)
 }
 
+func (suite *ShipPairingTestSuite) TestShipPairingTXT_FromMap_LowercaseKeys() {
+	// The mDNS layer delivers TXT keys lowercased
+	txtMap := map[string]string{
+		"txtvers":    "1",
+		"partype":    "fpSha256",
+		"forid":      "i:983327_u:C8277H008F-3",
+		"forpar":     "C74B7855D3479415F62CC01E5F6D9A93EBC676057D85417ADA16FD1384338943",
+		"trustid":    "i:46925_u:43652bk-2-gt1",
+		"trustpar":   "2CC72E781F7A7D2A08D50196C50FEDF0F7BA583F43F76C8C0DDEC9EEF0D005B4",
+		"trustcurve": "secp256r1",
+		"type":       "addCu",
+		"trustnonce": "BDCEE427FA7208DF3C1F2A749BA6F4D4",
+		"alg":        "hmacSha256",
+		"digest":     "BCBB62B2176DA2CEE545784CEB1F2A55E049451B12A549C98E8CA213F001DA25",
+	}
+
+	var txt ShipPairingTXT
+	assert.NoError(suite.T(), txt.FromMap(txtMap))
+	assert.Equal(suite.T(), "fpSha256", txt.ParType)
+	assert.Equal(suite.T(), "i:46925_u:43652bk-2-gt1", txt.TrustId)
+	assert.Equal(suite.T(), "BDCEE427FA7208DF3C1F2A749BA6F4D4", txt.TrustNonce)
+	assert.NoError(suite.T(), txt.Validate())
+}
+
 func (suite *ShipPairingTestSuite) TestShipPairingTXT_FromMap_MissingFields() {
 	// Test error handling for missing required fields
 	tests := []struct {
