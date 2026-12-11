@@ -26,16 +26,11 @@ func (c *ShipConnection) handleShipMessage(timeout bool, message []byte) {
 
 				_ = c.sendShipModel(model.MsgTypeEnd, closeMessage)
 
-				// wait a bit to let it send
-				<-time.After(500 * time.Millisecond)
-
-				//
-				c.dataWriter.CloseDataConnection(4001, "close")
-				c.infoProvider.HandleConnectionClosed(c, c.getState() == model.SmeStateComplete)
+				// stops the handshake timer and reports the close once; the queued confirm is flushed first
+				c.CloseConnection(false, 4001, "close")
 			case model.ConnectionClosePhaseTypeConfirm:
 				// we got a confirmation so close this connection
-				c.dataWriter.CloseDataConnection(4001, "close")
-				c.infoProvider.HandleConnectionClosed(c, c.getState() == model.SmeStateComplete)
+				c.CloseConnection(false, 4001, "close")
 			}
 
 			return
