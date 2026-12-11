@@ -1,10 +1,13 @@
 package ship
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/enbility/ship-go/model"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -69,6 +72,26 @@ func (s *ConnectionLifecycleSuite) TestCloseConnection_DataExchange_AnnouncesTer
 	msg := s.sentShipMessage()
 	if assert.NotNil(s.T(), msg) {
 		assert.Equal(s.T(), model.MsgTypeEnd, msg[0])
+	}
+}
+
+// A safe close on an already closed websocket must not re-enter CloseConnection
+func (s *ConnectionLifecycleSuite) TestCloseConnection_DataExchange_ClosedSocket() {
+	s.wsDataWriter.ExpectedCalls = nil
+	s.wsDataWriter.EXPECT().IsDataConnectionClosed().Return(true, errors.New("closed")).Maybe()
+	s.wsDataWriter.EXPECT().CloseDataConnection(mock.Anything, mock.Anything).Return().Maybe()
+	s.sut.smeState = model.SmeStateComplete
+
+	done := make(chan struct{})
+	go func() {
+		s.sut.CloseConnection(true, 0, "close")
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		s.T().Fatal("CloseConnection deadlocked")
 	}
 }
 
