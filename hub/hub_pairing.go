@@ -544,11 +544,11 @@ func (h *Hub) IsAnnouncingTo(shipID string) bool {
 var _ api.PairingHubInterface = (*Hub)(nil)
 
 // OnPairingSuccess handles successful pairing validation (implements PairingHubInterface)
-func (h *Hub) OnPairingSuccess(remoteShipID, remoteFingerprint string) {
+func (h *Hub) OnPairingSuccess(remoteShipID, remoteFingerprint string) error {
 	// Validate inputs - reject empty fingerprints for security
 	if strings.TrimSpace(remoteFingerprint) == "" {
 		logging.Log().Error("Pairing rejected: empty fingerprint provided for ShipID:", remoteShipID)
-		return
+		return api.ErrInvalidTXTRecord
 	}
 
 	// Pairing spec §4.3.1.b.i and §10.3: a successful addCu-request authorises
@@ -565,7 +565,7 @@ func (h *Hub) OnPairingSuccess(remoteShipID, remoteFingerprint string) {
 			// will be re-evaluated when the timer expires.
 			logging.Log().Debug("Ignoring pairing announcement during replacement window",
 				"existingShipID", replacedService.ShipID(), "newShipID", remoteShipID)
-			return
+			return errors.New("addCu replacement window active")
 		}
 		replacedService.SetTrusted(false)
 		h.removeServiceEntry(replacedService)
@@ -579,7 +579,7 @@ func (h *Hub) OnPairingSuccess(remoteShipID, remoteFingerprint string) {
 	candidate, err := api.NewServiceDetails("", remoteFingerprint, remoteShipID)
 	if err != nil {
 		logging.Log().Error("OnPairingSuccess: invalid identifiers", "shipID", remoteShipID, "fingerprint", remoteFingerprint, "error", err)
-		return
+		return err
 	}
 	candidate.SetTrusted(true)
 	candidate.SetPairingType(api.PairingTypeAddCu)
@@ -590,7 +590,7 @@ func (h *Hub) OnPairingSuccess(remoteShipID, remoteFingerprint string) {
 		// different ShipID — possible impersonation attempt.
 		logging.Log().Error("OnPairingSuccess rejected: identifier conflict",
 			"shipID", remoteShipID, "fingerprint", remoteFingerprint, "error", err)
-		return
+		return err
 	}
 
 	logging.Log().Trace("Pairing success - trust established immediately - ShipID:", remoteShipID, "Fingerprint:", remoteFingerprint)
@@ -619,6 +619,8 @@ func (h *Hub) OnPairingSuccess(remoteShipID, remoteFingerprint string) {
 
 	// we have to initiate checking the mds records again, to trigger a connection
 	h.mdns.RequestMdnsEntries()
+
+	return nil
 }
 
 // OnPairingFailure handles pairing validation failure (implements PairingHubInterface)

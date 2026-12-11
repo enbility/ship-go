@@ -45,6 +45,10 @@ type PairingHistoryProviderInterface interface {
 	// Implementation note: Applications should implement ring buffer behavior
 	// to limit memory usage while maintaining sufficient history for security
 	RecordPairing(alg, digest string) error
+
+	// ForgetPairing reverts the most recent RecordPairing for this digest, used
+	// when the pairing was not accepted after all (e.g. the hub did not trust the device).
+	ForgetPairing(alg, digest string) error
 }
 
 // RingBufferHistoryProvider implements bounded ring buffer per SHIP spec section 11
@@ -53,7 +57,8 @@ type RingBufferHistoryProvider struct {
 	persistence api.RingBufferPersistence // Storage interface
 	entries     []api.DigestEntry
 	maxSize     int
-	next        int // Next index to write (SHIP spec terminology)
+	next        int             // Next index to write (SHIP spec terminology)
+	replaced    api.DigestEntry // Entry overwritten by the last RecordPairing
 	mux         sync.RWMutex
 }
 
@@ -199,6 +204,29 @@ func (r *RingBufferHistoryProvider) RecordPairing(alg, digest string) error {
 		r.entries[prevNext], r.next = prevEntry, prevNext
 		return fmt.Errorf("%w: %w", api.ErrHistoryProviderFailed, err)
 	}
+	r.replaced = prevEntry
+
+	return nil
+}
+
+// ForgetPairing reverts the most recent RecordPairing (implements PairingHistoryProviderInterface)
+func (r *RingBufferHistoryProvider) ForgetPairing(alg, digest string) error {
+	r.mux.Lock()
+	defer r.mux.Unlock()
+
+	current := (r.next + r.maxSize - 1) % r.maxSize
+	recorded := r.entries[current]
+	if recorded.Algorithm != alg || recorded.Digest != digest {
+		return nil
+	}
+
+	r.entries[current], r.next = r.replaced, current
+
+	if err := r.saveToPersistence(); err != nil {
+		r.entries[current], r.next = recorded, (current+1)%r.maxSize
+		return fmt.Errorf("%w: %w", api.ErrHistoryProviderFailed, err)
+	}
+	r.replaced = api.DigestEntry{}
 
 	return nil
 }

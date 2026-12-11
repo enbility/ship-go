@@ -276,7 +276,14 @@ func (l *PairingListener) handlePairingRequest(txtRecord *api.ShipPairingTXT) bo
 
 	// Establish trust automatically per SHIP spec (no conditions)
 	// The hub will store this as pending pairing trust until SKI is resolved via mDNS
-	l.hub.OnPairingSuccess(txtRecord.TrustId, txtRecord.TrustPar)
+	if err := l.hub.OnPairingSuccess(txtRecord.TrustId, txtRecord.TrustPar); err != nil {
+		// Not accepted after all: free the digest so the still-announced request can be re-evaluated
+		if err := l.history.ForgetPairing(txtRecord.Alg, txtRecord.Digest); err != nil {
+			logging.Log().Error("pairing listener: failed to forget digest", "error", err)
+		}
+		l.notifyFailure(txtRecord.TrustId, txtRecord.TrustPar, err)
+		return true // Continue listening
+	}
 
 	// Stop listening after acceptance per SHIP spec section 4.3
 	l.mux.Lock()

@@ -58,6 +58,13 @@ func (t *TestHistoryProvider) RecordPairing(alg, digest string) error {
 	return nil
 }
 
+func (t *TestHistoryProvider) ForgetPairing(alg, digest string) error {
+	t.mux.Lock()
+	defer t.mux.Unlock()
+	delete(t.seen, alg+":"+digest)
+	return nil
+}
+
 // TestRingBufferPersistence implements RingBufferPersistence for integration testing
 type TestRingBufferPersistence struct {
 	entries   []api.DigestEntry

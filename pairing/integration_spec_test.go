@@ -48,6 +48,11 @@ func (t *TestHistoryProvider) RecordPairing(alg, digest string) error {
 	return nil
 }
 
+func (t *TestHistoryProvider) ForgetPairing(alg, digest string) error {
+	delete(t.seen, alg+":"+digest)
+	return nil
+}
+
 // GetCurrentEntry returns the most recent entry (simplified for testing)
 func (t *TestHistoryProvider) GetCurrentEntry() (*api.DigestEntry, error) {
 	if t.last == nil {

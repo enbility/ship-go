@@ -241,6 +241,24 @@ func TestRingBufferHistoryProviderSaveToPersistence(t *testing.T) {
 		assert.Equal(t, 0, provider.next)
 	})
 
+	t.Run("ForgetPairingRestoresReplacedEntry", func(t *testing.T) {
+		persistence := NewTestPersistence()
+		provider, err := NewRingBufferHistoryProvider(10, persistence)
+		require.NoError(t, err)
+
+		for i := range 10 {
+			require.NoError(t, provider.RecordPairing("hmacSha256", fmt.Sprintf("digest%d", i)))
+		}
+		require.NoError(t, provider.RecordPairing("hmacSha256", "rejected"))
+		require.NoError(t, provider.ForgetPairing("hmacSha256", "rejected"))
+
+		assert.False(t, provider.HasSeenDigest("hmacSha256", "rejected"))
+		assert.True(t, provider.HasSeenDigest("hmacSha256", "digest0"), "overwritten entry must be restored")
+		savedEntries, savedNext := persistence.GetState()
+		assert.Equal(t, 0, savedNext)
+		assert.Equal(t, "digest0", savedEntries[0].Digest)
+	})
+
 	t.Run("LegacyProviderNoSave", func(t *testing.T) {
 		provider := NewRingBufferHistoryProviderLegacy(10)
 		
