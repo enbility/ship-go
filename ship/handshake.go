@@ -211,6 +211,12 @@ func (c *ShipConnection) handleState(timeout bool, message []byte) {
 		c.handshakePin_Init()
 
 	case model.SmePinStateCheckListen:
+		if timeout {
+			c.endHandshakeWithError(fmt.Errorf("%w: no PIN state from remote SKI %s within %v",
+				api.ErrConnectionTimeout, c.remoteSKI, pinAskInitTimeout))
+			return
+		}
+		c.stopTimerSafe()
 		c.handshakePin_smePinStateCheckListen(message)
 
 	case model.SmePinStateCheckOk:

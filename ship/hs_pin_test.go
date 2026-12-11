@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/enbility/ship-go/mocks"
 	"github.com/enbility/ship-go/model"
@@ -91,7 +92,7 @@ func (s *PinSuite) Test_Init() {
 	s.sut.setState(model.SmePinStateCheckInit, nil)
 	s.sut.handleState(false, nil)
 
-	assert.Equal(s.T(), false, s.sut.handshakeTimerRunning)
+	assert.Equal(s.T(), true, s.sut.handshakeTimerRunning)
 	assert.Equal(s.T(), model.SmePinStateCheckListen, s.sut.getState())
 	assert.NotNil(s.T(), s.lastMessage())
 }
@@ -174,7 +175,10 @@ func (s *PinSuite) Test_CheckListen_Optional() {
 	assert.Nil(s.T(), s.lastMessage())
 }
 
+// SHIP 13.4.4.3.5.2 rule 7: pinOk is processed like none
 func (s *PinSuite) Test_CheckListen_Ok() {
+	reader := mocks.NewShipConnectionDataReaderInterface(s.T())
+	s.mockShipInfo.EXPECT().SetupRemoteService(mock.Anything, mock.Anything).Return(reader)
 	s.sut.setState(model.SmePinStateCheckListen, nil)
 
 	pinState := model.ConnectionPinState{
@@ -188,9 +192,19 @@ func (s *PinSuite) Test_CheckListen_Ok() {
 
 	s.sut.handleState(false, msg)
 
+	assert.Equal(s.T(), model.SmeAccessMethodsRequest, s.sut.getState())
+}
+
+// SHIP 13.4.4.3.5.2: close the connection if no PIN state arrives within 10 seconds
+func (s *PinSuite) Test_CheckListen_Timeout() {
+	s.sut.setState(model.SmePinStateCheckInit, nil)
+	s.sut.handleState(false, nil)
+	assert.Equal(s.T(), pinAskInitTimeout, time.Until(s.sut.handshakeTimerDeadline).Round(time.Second))
+
+	s.sut.handleState(true, nil)
+
 	assert.Equal(s.T(), false, s.sut.handshakeTimerRunning)
 	assert.Equal(s.T(), model.SmeStateError, s.sut.getState())
-	assert.Nil(s.T(), s.lastMessage())
 }
 
 func (s *PinSuite) Test_CheckListen_Invalid() {
