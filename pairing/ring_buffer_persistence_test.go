@@ -186,12 +186,16 @@ func TestRingBufferHistoryProviderLoadFromPersistence(t *testing.T) {
 		provider, err := NewRingBufferHistoryProvider(12, persistence)
 		require.NoError(t, err)
 		assert.Equal(t, 12, provider.maxSize)
-		assert.Equal(t, 2, provider.next) // 14 % 12 = 2
-		
-		// Should copy first 12 entries
-		assert.Equal(t, "digest1", provider.entries[0].Digest)
-		assert.Equal(t, "digest2", provider.entries[1].Digest)
-		assert.Equal(t, "digest12", provider.entries[11].Digest)
+		assert.Equal(t, 0, provider.next)
+
+		// Should keep the newest 12 entries (digest3..digest14), oldest first; digest15 is the oldest
+		assert.Equal(t, "digest3", provider.entries[0].Digest)
+		assert.Equal(t, "digest14", provider.entries[11].Digest)
+		assert.False(t, provider.HasSeenDigest("hmacSha256", "digest15"))
+
+		current, err := provider.GetCurrentEntry()
+		require.NoError(t, err)
+		assert.Equal(t, "digest14", current.Digest)
 	})
 
 	t.Run("InvalidNextIndex", func(t *testing.T) {

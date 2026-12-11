@@ -119,20 +119,13 @@ func (r *RingBufferHistoryProvider) loadFromPersistence() error {
 
 	// Resize our buffer if loaded data has different size
 	if len(entries) != r.maxSize {
-		// Create new buffer with our configured size
+		// Keep the newest entries in chronological order; the oldest one sits at nextIndex.
+		copySize := min(len(entries), r.maxSize)
 		newEntries := make([]api.DigestEntry, r.maxSize)
-
-		// Copy as much as possible from loaded data
-		copySize := len(entries)
-		if copySize > r.maxSize {
-			copySize = r.maxSize
+		for i := range copySize {
+			newEntries[i] = entries[(nextIndex+len(entries)-copySize+i)%len(entries)]
 		}
-		copy(newEntries, entries[:copySize])
-
-		// Adjust nextIndex if buffer size changed
-		if nextIndex >= r.maxSize {
-			nextIndex = nextIndex % r.maxSize
-		}
+		nextIndex = copySize % r.maxSize
 
 		r.entries = newEntries
 	} else {
