@@ -70,7 +70,7 @@ jobs:
       - name: Run Stress Tests
         run: |
           echo "Running comprehensive stress tests..."
-          go test -race -tags=stress -timeout=180s ./ship ./hub
+          go test -race -tags=stress -timeout=180s ./tests
         env:
           GOMAXPROCS: 4
 
@@ -182,7 +182,7 @@ jobs:
       - name: Run Full Integration Tests
         run: |
           echo "Running full integration tests with all concurrency features..."
-          go test -race -tags=stress -timeout=120s ./ship ./hub
+          go test -race -tags=stress -timeout=120s ./tests
 
       - name: Validate Lock Ordering
         run: |

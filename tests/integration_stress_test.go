@@ -16,6 +16,7 @@ package tests
 
 import (
 	"context"
+	"crypto/tls"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -208,9 +209,9 @@ func createTestHub(t *testing.T, id int) *hub.Hub {
 	mdns := mocks.NewMdnsInterface(t)
 
 	// Set up expectations for stress testing
-	hubReader.EXPECT().RemoteSKIConnected(mock.Anything).Maybe()
-	hubReader.EXPECT().RemoteSKIDisconnected(mock.Anything).Maybe()
-	hubReader.EXPECT().ServiceShipIDUpdate(mock.Anything, mock.Anything).Maybe()
+	hubReader.EXPECT().RemoteServiceConnected(mock.Anything).Maybe()
+	hubReader.EXPECT().RemoteServiceDisconnected(mock.Anything).Maybe()
+	hubReader.EXPECT().ServiceUpdated(mock.Anything).Maybe()
 	hubReader.EXPECT().ServicePairingDetailUpdate(mock.Anything, mock.Anything).Maybe()
 	hubReader.EXPECT().AllowWaitingForTrust(mock.Anything).Return(false).Maybe()
 
@@ -218,11 +219,13 @@ func createTestHub(t *testing.T, id int) *hub.Hub {
 	mdns.EXPECT().UnannounceMdnsEntry().Maybe()
 	mdns.EXPECT().RequestMdnsEntries().Maybe()
 	mdns.EXPECT().SetAutoAccept(mock.Anything).Maybe()
-	mdns.EXPECT().Start(mock.Anything).Return(nil).Maybe()
+	mdns.EXPECT().Start(mock.Anything, mock.Anything).Return(nil).Maybe()
 	mdns.EXPECT().Shutdown().Maybe()
 
-	service := api.NewServiceDetails(makeSKI("hub", id))
-	service.SetShipID(makeSKI("ship", id))
+	service, err := api.NewServiceDetails(makeSKI("hub", id), "", makeSKI("ship", id))
+	if err != nil {
+		t.Fatalf("Failed to create service details: %v", err)
+	}
 
 	// Create a valid certificate for testing
 	cert, err := cert.CreateCertificate("test", "Test Organization", "DE", makeSKI("cert", id))
@@ -230,7 +233,12 @@ func createTestHub(t *testing.T, id int) *hub.Hub {
 		t.Fatalf("Failed to create test certificate: %v", err)
 	}
 
-	return hub.newTestHub(hubReader, mdns, 4729+id, cert, service)
+	h, err := newTestHub(hubReader, mdns, 4729+id, cert, service, nil)
+	if err != nil {
+		t.Fatalf("Failed to create test hub: %v", err)
+	}
+
+	return h
 }
 
 // createTestConnection creates a connection for stress testing
@@ -273,17 +281,11 @@ func runHubStressWorker(ctx context.Context, h *hub.Hub, hubID, workerID int,
 			// Perform various hub operations that test the fixed lock ordering
 			operations := []func() error{
 				func() error {
-					ski := makeSKI("test", workerID)
-					_ = h.ServiceForSKI(ski)
+					_ = h.ServiceFor(api.NewServiceIdentity(makeSKI("test", workerID), "", ""))
 					return nil
 				},
 				func() error {
-					ski := makeSKI("test", workerID)
-					service := api.NewServiceDetails(ski)
-					if workerID%3 == 0 {
-						service.SetTrusted(true)
-					}
-					h.RegisterRemoteSKI(ski, service.ShipID())
+					h.RegisterRemoteService(api.NewServiceIdentity(makeSKI("test", workerID), "", ""))
 					return nil
 				},
 				func() error {
@@ -444,15 +446,13 @@ func TestDeadlockUnderLoad(t *testing.T) {
 					switch workerID % 6 {
 					case 0:
 						// Hub operations that test lock ordering
-						_ = h.ServiceForSKI(makeSKI("test", workerID))
+						_ = h.ServiceFor(api.NewServiceIdentity(makeSKI("test", workerID), "", ""))
 					case 1:
 						_, _ = conn.ShipHandshakeState()
 					case 2:
 						_ = h.IsAutoAcceptEnabled()
 					case 3:
-						ski := makeSKI("test", workerID)
-						service := api.NewServiceDetails(ski)
-						h.RegisterRemoteSKI(ski, service.ShipID())
+						h.RegisterRemoteService(api.NewServiceIdentity(makeSKI("test", workerID), "", ""))
 					case 4:
 						_ = h.IsRemoteServiceForSKIPaired(makeSKI("test", workerID))
 					case 5:
@@ -494,15 +494,14 @@ func TestRaceConditionDetection(t *testing.T) {
 			defer wg.Done()
 
 			for j := 0; j < iterations; j++ {
-				ski := makeSKI("race", id)
+				identity := api.NewServiceIdentity(makeSKI("race", id), "", "")
 
 				// Mix of read and write operations
-				_ = h.ServiceForSKI(ski)
+				_ = h.ServiceFor(identity)
 				_ = h.IsAutoAcceptEnabled()
 
 				if j%10 == 0 {
-					service := api.NewServiceDetails(ski)
-					h.RegisterRemoteSKI(ski, service.ShipID())
+					h.RegisterRemoteService(identity)
 				}
 			}
 		}(i)
