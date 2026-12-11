@@ -253,6 +253,11 @@ func (w *WebsocketConnection) readWebsocketMessage() ([]byte, error) {
 		return nil, err
 	}
 
+	if msgType == websocket.TextMessage {
+		// SHIP 10.3: text frames terminate the connection with 1003
+		_ = w.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseUnsupportedData, ""), time.Now().Add(writeWait))
+	}
+
 	if err := w.checkWebsocketMessage(msgType, b); err != nil {
 		return nil, err
 	}

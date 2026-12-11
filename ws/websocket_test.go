@@ -295,3 +295,37 @@ func (s *testServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+// SHIP 10.3: a text frame terminates the connection with status 1003
+func TestTextFrameClosesWith1003(t *testing.T) {
+	peerErr := make(chan error, 1)
+	server, resp, clientConn := newWSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.WriteMessage(websocket.TextMessage, []byte("text"))
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				peerErr <- err
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	defer resp.Body.Close()
+
+	reader := mocks.NewWebsocketDataReaderInterface(t)
+	reader.EXPECT().ReportConnectionError(mock.Anything).Maybe()
+	sut := NewWebsocketConnection(clientConn, "ski")
+	sut.InitDataProcessing(reader)
+	defer sut.close()
+
+	select {
+	case err := <-peerErr:
+		assert.True(t, websocket.IsCloseError(err, websocket.CloseUnsupportedData), err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("peer saw no close")
+	}
+}
