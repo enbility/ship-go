@@ -120,6 +120,10 @@ func (h *Hub) HandleShipHandshakeStateUpdate(ski string, state model.ShipState) 
 
 	// overwrite service Paired value
 	if state.State == model.SmeHelloStateOk {
+		// SHIP 12.3.1.1: only one unknown key may be accepted per auto accept window
+		if !service.Trusted() {
+			h.closeAutoAcceptWindow()
+		}
 		service.SetTrusted(true)
 	}
 

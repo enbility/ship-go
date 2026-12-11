@@ -18,6 +18,9 @@ type HubInterface interface {
 
 	// Enables or disables to automatically accept incoming pairing and connection requests
 	//
+	// Enabling opens a window that closes after 2 minutes or once one unknown
+	// key has been accepted (SHIP 12.3.1.1).
+	//
 	// Default: false
 	SetAutoAccept(bool)
 
