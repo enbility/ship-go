@@ -107,15 +107,26 @@ func (h *Hub) createWebSocketDialer(state *dialState, remoteService *api.Service
 		Subprotocols: []string{api.ShipWebsocketSubProtocol},
 	}
 
-	if state != nil {
-		dialer.NetDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			state.adopt(conn)
-			return conn, nil
+	// The TLS handshake runs here so that the connection can be wrapped (SHIP 9.2).
+	dialer.NetDialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
 		}
+		if state != nil {
+			state.adopt(conn)
+		}
+
+		config := dialer.TLSClientConfig.Clone()
+		if config.ServerName == "" {
+			config.ServerName, _, _ = net.SplitHostPort(addr)
+		}
+		tlsConn := tls.Client(conn, config)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return &recordLimitConn{tlsConn}, nil
 	}
 
 	return dialer
@@ -258,8 +269,7 @@ func (h *Hub) connectFoundService(remoteService *api.ServiceDetails, host, port,
 	}
 
 	// Already validated during the TLS handshake; this also yields the remote identifiers used below
-	tlsConn := conn.UnderlyingConn().(*tls.Conn)
-	remoteCerts := tlsConn.ConnectionState().PeerCertificates
+	remoteCerts := conn.UnderlyingConn().(*recordLimitConn).ConnectionState().PeerCertificates
 	validationResult := validateRemoteCertificate(remoteCerts, remoteService.SKI(), remoteService.Fingerprint())
 	if !validationResult.Valid {
 		errorString := fmt.Sprintf("certificate validation failed for %s: %s", remoteService.SKI(), validationResult.Error)
