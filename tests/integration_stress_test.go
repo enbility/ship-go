@@ -50,11 +50,12 @@ func (t *TestHistoryProvider) HasSeenDigest(alg, digest string) bool {
 	return t.seen[key]
 }
 
-func (t *TestHistoryProvider) RecordPairing(alg, digest string) {
+func (t *TestHistoryProvider) RecordPairing(alg, digest string) error {
 	t.mux.Lock()
 	defer t.mux.Unlock()
 	key := alg + ":" + digest
 	t.seen[key] = true
+	return nil
 }
 
 // TestRingBufferPersistence implements RingBufferPersistence for integration testing

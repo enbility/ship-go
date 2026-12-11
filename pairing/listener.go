@@ -267,8 +267,12 @@ func (l *PairingListener) handlePairingRequest(txtRecord *api.ShipPairingTXT) bo
 	// SHIP Pairing Service autonomous operation per specification section 4.2:
 	// "devA SHALL trust" after successful evaluation - no user interaction required
 
-	// Record successful pairing in ring buffer per SHIP spec section 11
-	l.history.RecordPairing(txtRecord.Alg, txtRecord.Digest)
+	// Record successful pairing in ring buffer per SHIP spec section 11; section 9 step 4 accepts only once stored
+	if err := l.history.RecordPairing(txtRecord.Alg, txtRecord.Digest); err != nil {
+		logging.Log().Error("pairing listener: failed to store digest", "error", err)
+		l.notifyFailure(txtRecord.TrustId, txtRecord.TrustPar, err)
+		return true // Continue listening
+	}
 
 	// Establish trust automatically per SHIP spec (no conditions)
 	// The hub will store this as pending pairing trust until SKI is resolved via mDNS

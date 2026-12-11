@@ -35,7 +35,7 @@ func (t *TestHistoryProvider) HasSeenDigest(alg, digest string) bool {
 	return t.seen[key]
 }
 
-func (t *TestHistoryProvider) RecordPairing(alg, digest string) {
+func (t *TestHistoryProvider) RecordPairing(alg, digest string) error {
 	key := alg + ":" + digest
 	t.seen[key] = true
 	
@@ -45,6 +45,7 @@ func (t *TestHistoryProvider) RecordPairing(alg, digest string) {
 		Digest:    digest,
 		Timestamp: time.Now(),
 	}
+	return nil
 }
 
 // GetCurrentEntry returns the most recent entry (simplified for testing)
