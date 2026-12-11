@@ -128,7 +128,7 @@ type HeaderType struct {
 
 type ExtensionType struct {
 	ExtensionId *string `json:"extensionId,omitempty"`
-	Binary      *byte   `json:"binary,omitempty"` // HexBinary
+	Binary      *string `json:"binary,omitempty"` // HexBinary
 	String      *string `json:"string,omitempty"`
 }
 
