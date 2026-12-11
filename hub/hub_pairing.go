@@ -92,19 +92,49 @@ func (h *Hub) mapShipMessageExchangeState(state model.ShipMessageExchangeState, 
 }
 
 func (h *Hub) SetAutoAccept(autoaccept bool) {
-	h.muxReg.Lock()
-	h.autoaccept = autoaccept
-	h.muxReg.Unlock()
+	h.muxAutoAccept.Lock()
+	defer h.muxAutoAccept.Unlock()
 
+	h.setAutoAcceptLocked(autoaccept)
+}
+
+// setAutoAcceptLocked requires muxAutoAccept
+func (h *Hub) setAutoAcceptLocked(autoaccept bool) {
+	if h.autoAcceptTimer != nil {
+		h.autoAcceptTimer.Stop()
+		h.autoAcceptTimer = nil
+	}
+
+	if autoaccept {
+		var timer *time.Timer
+		timer = time.AfterFunc(h.autoAcceptWindow, func() {
+			h.muxAutoAccept.Lock()
+			defer h.muxAutoAccept.Unlock()
+
+			// a stopped or replaced timer may still fire
+			if h.autoAcceptTimer == timer {
+				h.setAutoAcceptLocked(false)
+			}
+		})
+		h.autoAcceptTimer = timer
+	}
+
+	h.autoaccept.Store(autoaccept)
 	h.mdns.SetAutoAccept(autoaccept)
+}
+
+func (h *Hub) closeAutoAcceptWindow() {
+	h.muxAutoAccept.Lock()
+	defer h.muxAutoAccept.Unlock()
+
+	if h.autoaccept.Load() {
+		h.setAutoAcceptLocked(false)
+	}
 }
 
 // check if auto accept is true
 func (h *Hub) IsAutoAcceptEnabled() bool {
-	h.muxReg.RLock()
-	defer h.muxReg.RUnlock()
-
-	return h.autoaccept
+	return h.autoaccept.Load()
 }
 
 func (h *Hub) checkHasStarted() bool {
