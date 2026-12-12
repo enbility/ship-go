@@ -419,12 +419,12 @@ func (s *HubConnectionsDecomposedTestSuite) Test_ValidateRemoteCertificate_Bound
 			description:         "SKI comparison should be case sensitive",
 		},
 		{
-			name:                "case_sensitive_fingerprint_mismatch",
+			name:                "case_insensitive_fingerprint_match",
 			certs:               []*x509.Certificate{validCert},
 			expectedSKI:         "",
-			expectedFingerprint: strings.ToLower(validFingerprint), // Different case (lowercase when expecting uppercase)
-			expectValid:         false,
-			description:         "Fingerprint comparison should be case sensitive",
+			expectedFingerprint: strings.ToLower(validFingerprint), // a registered fingerprint may be lowercase
+			expectValid:         true,
+			description:         "Fingerprint comparison should ignore case",
 		},
 		{
 			name:                "whitespace_in_ski",

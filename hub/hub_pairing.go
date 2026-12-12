@@ -411,7 +411,7 @@ func (h *Hub) StartAnnouncementTo(target api.PairingTarget) error {
 		return fmt.Errorf("target identifier mismatch for SHIP ID %s: SKI does not match trusted device", target.ShipID)
 	}
 
-	if target.Fingerprint != "" && trustedTarget.Fingerprint() != "" && target.Fingerprint != trustedTarget.Fingerprint() {
+	if target.Fingerprint != "" && trustedTarget.Fingerprint() != "" && !strings.EqualFold(target.Fingerprint, trustedTarget.Fingerprint()) {
 		return fmt.Errorf("target identifier mismatch for SHIP ID %s: fingerprint does not match trusted device", target.ShipID)
 	}
 
@@ -559,7 +559,7 @@ func (h *Hub) OnPairingSuccess(remoteShipID, remoteFingerprint string) {
 	// (operator replaced the device).
 	var replacedService *api.ServiceDetails = h.GetTrustedAddCuDevice()
 
-	if replacedService != nil && replacedService.ShipID() != "" && replacedService.Fingerprint() != remoteFingerprint {
+	if replacedService != nil && replacedService.ShipID() != "" && !strings.EqualFold(replacedService.Fingerprint(), remoteFingerprint) {
 		if h.addCuReplacementTracker.IsInReplacementWindow() {
 			// §4.3.1.a 15-minute window still active - defer; the announcement
 			// will be re-evaluated when the timer expires.

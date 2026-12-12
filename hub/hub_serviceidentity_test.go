@@ -1,12 +1,15 @@
 package hub
 
 import (
+	"crypto/x509"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/enbility/ship-go/api"
+	"github.com/enbility/ship-go/cert"
 )
 
 func TestHubServiceIdentity(t *testing.T) {
@@ -180,4 +183,21 @@ func (s *HubServiceIdentitySuite) TestDisconnectServiceIdentity_NoActiveConnecti
 	// Service should still exist (disconnect doesn't remove registration)
 	service := s.sut.ServiceFor(identity)
 	assert.NotNil(s.T(), service)
+}
+
+// A lowercase fingerprint must still match the certificate presented on connect
+func (s *HubServiceIdentitySuite) TestRegisterRemoteService_LowercaseFingerprint() {
+	c, err := cert.CreateCertificate("unit", "org", "DE", "remote")
+	s.Require().NoError(err)
+	x, err := x509.ParseCertificate(c.Certificate[0])
+	s.Require().NoError(err)
+	fp, err := cert.FingerprintFromCertificate(x)
+	s.Require().NoError(err)
+
+	s.sut.RegisterRemoteService(api.NewServiceIdentity("", strings.ToLower(fp), "ship-id"))
+	service := s.sut.serviceForTrustedShipID("ship-id")
+	s.Require().NotNil(service)
+
+	assert.True(s.T(), validateRemoteCertificate([]*x509.Certificate{x}, "", service.Fingerprint()).Valid)
+	assert.True(s.T(), cert.IsFingerprintFormatValid(strings.ToUpper(service.Fingerprint())))
 }
