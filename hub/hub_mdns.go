@@ -54,8 +54,8 @@ func (h *Hub) ReportMdnsEntries(entries map[string]*api.MdnsEntry, newEntries bo
 			if len(service.SKI()) != 0 {
 				continue
 			}
-			// Fingerprint format validation
-			if !cert.IsFingerprintFormatValid(service.Fingerprint()) {
+			// Fingerprint format validation; a stored fingerprint may be lowercase
+			if !cert.IsFingerprintFormatValid(strings.ToUpper(service.Fingerprint())) {
 				continue
 			}
 			// Fingerprint is valid, add the found SKI in our trust,

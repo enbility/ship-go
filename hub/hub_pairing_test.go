@@ -1278,7 +1278,7 @@ func (s *OnPairingSuccessTestSuite) TestOnPairingSuccess_ValidFingerprintFormats
 			service := s.hub.ServiceForIdentifier("", fp)
 			assert.NotNil(s.T(), service, "Service should be created for valid fingerprint: %s", fp)
 			if service != nil {
-				assert.Equal(s.T(), strings.ToUpper(fp), service.Fingerprint(), "Fingerprint should match")
+				assert.Equal(s.T(), fp, service.Fingerprint(), "Fingerprint should match")
 				assert.Equal(s.T(), testShipID, service.ShipID(), "ShipID should match")
 				assert.True(s.T(), service.Trusted(), "Service should be trusted")
 
@@ -1325,7 +1325,7 @@ func (s *OnPairingSuccessTestSuite) TestOnPairingSuccess_FingerprintCaseInsensit
 
 	service1 := s.hub.ServiceForIdentifier("", originalFingerprint)
 	s.Require().NotNil(service1)
-	assert.Equal(s.T(), "ABCDEFABCDEF123456", service1.Fingerprint())
+	assert.Equal(s.T(), originalFingerprint, service1.Fingerprint())
 
 	s.hub.StopAddCuReplacementTimer(service1)
 
@@ -2241,7 +2241,7 @@ func (s *AutoPairingSecurityTestSuite) SetupTest() {
 // Helper function to calculate fingerprint
 func calculateTestFingerprint(data string) string {
 	hash := sha256.Sum256([]byte(data))
-	return strings.ToUpper(hex.EncodeToString(hash[:]))
+	return hex.EncodeToString(hash[:])
 }
 
 /* SECURITY VALIDATION TESTS - These verify that security has been implemented */

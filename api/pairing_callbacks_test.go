@@ -119,7 +119,7 @@ func (suite *PairingCallbacksTestSuite) TestCallbackServiceDetailsHandling() {
 	reader.DeviceAutoTrustRemovedViaReplacementLogic(fullService, "test reason")
 
 	assert.Equal(suite.T(), "fullski", mockReader.lastRemovedService.SKI())
-	assert.Equal(suite.T(), "FULL-FINGERPRINT", mockReader.lastRemovedService.Fingerprint())
+	assert.Equal(suite.T(), "full-fingerprint", mockReader.lastRemovedService.Fingerprint())
 	assert.Equal(suite.T(), "full-ship-id", mockReader.lastRemovedService.ShipID())
 
 	// Test with minimal service details

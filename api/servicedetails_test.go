@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -34,10 +33,10 @@ func (s *ServiceDetailsSuite) Test_ServiceDetails() {
 	assert.Equal(s.T(), ConnectionStateNone, state.State())
 
 	fingerprint := details.Fingerprint()
-	assert.Equal(s.T(), strings.ToUpper(testFingerprint), fingerprint)
+	assert.Equal(s.T(), testFingerprint, fingerprint)
 
 	details.SetFingerprint("newfingerprint")
-	assert.Equal(s.T(), "NEWFINGERPRINT", details.Fingerprint())
+	assert.Equal(s.T(), "newfingerprint", details.Fingerprint())
 
 	ski := details.SKI()
 	assert.Equal(s.T(), testSki, ski)

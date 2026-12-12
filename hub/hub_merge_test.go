@@ -420,7 +420,7 @@ func TestFoldInto_DoesNotOverwritePresentFields(t *testing.T) {
 	src.SetIPv4("10.0.0.2")
 	foldInto(dst, src)
 	assert.Equal(t, "skidst", dst.SKI())
-	assert.Equal(t, "FPDST", dst.Fingerprint())
+	assert.Equal(t, "FPDst", dst.Fingerprint())
 	assert.Equal(t, "shipDst", dst.ShipID())
 	assert.Equal(t, "10.0.0.1", dst.IPv4())
 }

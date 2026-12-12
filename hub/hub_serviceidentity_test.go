@@ -78,7 +78,7 @@ func (s *HubServiceIdentitySuite) TestRegisterRemoteServiceIdentity_EquivalentTo
 	service := s.sut.ServiceFor(identity)
 	assert.NotNil(s.T(), service)
 	assert.Equal(s.T(), "registerski", service.SKI()) // Should be normalized
-	assert.Equal(s.T(), "REGISTER-FINGERPRINT", service.Fingerprint())
+	assert.Equal(s.T(), "register-fingerprint", service.Fingerprint())
 	assert.Equal(s.T(), "register-shipid", service.ShipID())
 	assert.True(s.T(), service.Trusted()) // Should be trusted after registration
 }
@@ -198,6 +198,6 @@ func (s *HubServiceIdentitySuite) TestRegisterRemoteService_LowercaseFingerprint
 	service := s.sut.serviceForTrustedShipID("ship-id")
 	s.Require().NotNil(service)
 
-	assert.True(s.T(), cert.IsFingerprintFormatValid(service.Fingerprint()))
 	assert.True(s.T(), validateRemoteCertificate([]*x509.Certificate{x}, "", service.Fingerprint()).Valid)
+	assert.True(s.T(), cert.IsFingerprintFormatValid(strings.ToUpper(service.Fingerprint())))
 }

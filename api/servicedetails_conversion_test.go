@@ -22,8 +22,8 @@ func TestServiceDetails_ToServiceIdentity(t *testing.T) {
 		t.Errorf("SKI not preserved: expected 'testski123' (normalized), got '%s'", identity.SKI)
 	}
 
-	if identity.Fingerprint != "TEST-FINGERPRINT-456" {
-		t.Errorf("Fingerprint not preserved: expected 'TEST-FINGERPRINT-456', got '%s'", identity.Fingerprint)
+	if identity.Fingerprint != "test-fingerprint-456" {
+		t.Errorf("Fingerprint not preserved: expected 'test-fingerprint-456', got '%s'", identity.Fingerprint)
 	}
 
 	if identity.ShipID != "test-ship-789" {
