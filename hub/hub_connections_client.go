@@ -332,36 +332,45 @@ func (h *Hub) shouldAttemptConnection(remoteService *api.ServiceDetails) bool {
 
 // tryConnectionViaHost attempts connection using hostname
 // This is a focused function that handles hostname-based connection attempts
-func (h *Hub) tryConnectionViaHost(remoteService *api.ServiceDetails, entry *api.MdnsEntry) bool {
+func (h *Hub) tryConnectionViaHost(remoteService *api.ServiceDetails, entry *api.MdnsEntry) (bool, error) {
 	if len(entry.Host) == 0 {
-		return false
+		return false, nil
 	}
 
 	logging.Log().Debugf("trying to connect to %s at %s", remoteService.SKI(), entry.Host)
 	if err := h.connectFoundService(remoteService, entry.Host, strconv.Itoa(entry.Port), entry.Path); err != nil {
-		logConnectionError(err, fmt.Sprintf("connection to %s at %s failed:", remoteService.SKI(), entry.Host))
-		return false
+		// Do not yet log an error, just debug for investigations.
+		// Error logging will happen ONLY when all tryConnect will fail.
+		logging.Log().Debugf("connection to %s at %s failed: %s", remoteService.SKI(), entry.Host, err.Error())
+		return false, err
 	}
-	return true
+	return true, nil
 }
 
 // tryConnectionViaAddresses attempts connection using IP addresses
 // This is a focused function that handles IP-based connection attempts
-func (h *Hub) tryConnectionViaAddresses(remoteService *api.ServiceDetails, entry *api.MdnsEntry) bool {
+func (h *Hub) tryConnectionViaAddresses(remoteService *api.ServiceDetails, entry *api.MdnsEntry) (connected bool, errList []error, failedAddresses []string) {
 	// try IPv4 addresses before IPv6 addresses
 	entry.Addresses = h.sortIPAddresses(entry.Addresses)
+
+	errList = make([]error, 0)
+	failedAddresses = make([]string, 0)
 
 	// try connecting via the provided IP addresses
 	for _, address := range entry.Addresses {
 		logging.Log().Debugf("trying to connect to %s at %s", remoteService.SKI(), address)
 		addressValue := address.String()
 		if err := h.connectFoundService(remoteService, addressValue, strconv.Itoa(entry.Port), entry.Path); err != nil {
-			logConnectionError(err, fmt.Sprintf("connection to %s at %s failed:", remoteService.SKI(), addressValue))
+			// Do not yet log an error, just debug for investigations.
+			// Error logging will happen ONLY when all tryConnect will fail.
+			logging.Log().Debugf("connection to %s at %s failed: %s", remoteService.SKI(), addressValue, err.Error())
+			errList = append(errList, err)
+			failedAddresses = append(failedAddresses, addressValue)
 		} else {
-			return true
+			return true, errList, failedAddresses
 		}
 	}
-	return false
+	return false, errList, failedAddresses
 }
 
 // initateConnection attempts to establish a connection to a remote service
@@ -373,13 +382,23 @@ func (h *Hub) initateConnection(remoteService *api.ServiceDetails, entry *api.Md
 	}
 
 	// Try connection via hostname first
-	if h.tryConnectionViaHost(remoteService, entry) {
+	connected, hostErr := h.tryConnectionViaHost(remoteService, entry)
+	if connected {
 		return true
 	}
 
 	// Try connection via IP addresses
-	if h.tryConnectionViaAddresses(remoteService, entry) {
+	connected, addressError, failedAddresses := h.tryConnectionViaAddresses(remoteService, entry)
+	if connected {
 		return true
+	}
+
+	// Only log errors if no connection was established.
+	if hostErr != nil {
+		logConnectionError(hostErr, fmt.Sprintf("connection to %s at %s failed:", remoteService.SKI(), entry.Host))
+	}
+	for i, err := range addressError {
+		logConnectionError(err, fmt.Sprintf("connection to %s at %s failed:", remoteService.SKI(), failedAddresses[i]))
 	}
 
 	// no connection could be established via any of the provided addresses
