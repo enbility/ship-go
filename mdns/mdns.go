@@ -1196,7 +1196,16 @@ func (m *MdnsManager) processShipMdnsEntry(elements map[string]string, serviceNa
 
 		logging.Log().Debug("mdns: remove - ski:", ski, "name:", serviceName, "brand:", brand, "model:", model, "typ:", deviceType, "serial:", serial, "categories:", categoriesStr, "identifier:", identifier, "register:", register, "host:", host, "port:", port, "addresses:", addresses)
 	} else if exists {
-		// Update existing entry with new metadata and merge addresses
+		// Update existing entry with new metadata and merge addresses.
+		//
+		// mdnsEntry returns the pointer held in m.entries, which
+		// copyMdnsEntries reads under m.mux; work on a copy and store it
+		// with setMdnsEntry (copy-on-write) instead of mutating the shared
+		// entry without the lock.
+		cp := *entry
+		cp.Categories = append([]api.DeviceCategoryType(nil), entry.Categories...)
+		cp.Addresses = append([]net.IP(nil), entry.Addresses...)
+		entry = &cp
 
 		// Update all metadata fields (they may have changed)
 		if entry.Brand != brand || entry.Type != deviceType || entry.Model != model ||
