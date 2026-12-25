@@ -143,6 +143,8 @@ type MdnsManager struct {
 	muxReport,
 	muxAnnounced,
 	shutdownMux sync.Mutex
+	// Guards mdnsProvider: writes in Start paths and Shutdown, reads in announce paths
+	providerMux sync.RWMutex
 }
 
 func shortenString(s string, maxLen int) string {
@@ -627,6 +629,20 @@ func (m *MdnsManager) stopInterfaceRefresh() {
 	}
 }
 
+// getProvider returns the current provider under the provider lock.
+func (m *MdnsManager) getProvider() api.MdnsProviderInterface {
+	m.providerMux.RLock()
+	defer m.providerMux.RUnlock()
+	return m.mdnsProvider
+}
+
+// setProvider replaces the current provider under the provider lock.
+func (m *MdnsManager) setProvider(provider api.MdnsProviderInterface) {
+	m.providerMux.Lock()
+	defer m.providerMux.Unlock()
+	m.mdnsProvider = provider
+}
+
 // Shutdown all of mDNS.
 // Safe to call multiple times; only the first call after each Start() performs cleanup.
 func (m *MdnsManager) Shutdown() {
@@ -662,7 +678,7 @@ func (m *MdnsManager) Shutdown() {
 		}()
 		m.mdnsProvider.Shutdown()
 	}()
-	m.mdnsProvider = nil
+	m.setProvider(nil)
 
 	// Clear the report interface to prevent goroutines from accessing it after shutdown
 	m.setReportInterface(nil)
@@ -686,7 +702,8 @@ func (m *MdnsManager) Shutdown() {
 // A CEM service should always invoke this on startup
 // Any other service should only invoke this whenever it is not connected to a CEM service
 func (m *MdnsManager) AnnounceMdnsEntry() error {
-	if m.mdnsProvider == nil {
+	provider := m.getProvider()
+	if provider == nil {
 		return fmt.Errorf("cannot announce mDNS entry: no provider available (selection: %d)", m.providerSelection)
 	}
 
@@ -736,7 +753,7 @@ func (m *MdnsManager) AnnounceMdnsEntry() error {
 
 	serviceName := m.serviceName
 
-	instanceID, err := m.mdnsProvider.AnnounceService(shipZeroConfServiceType, serviceName, m.port, txt)
+	instanceID, err := provider.AnnounceService(shipZeroConfServiceType, serviceName, m.port, txt)
 	if err != nil {
 		logging.Log().Debug("mdns: failure announcing service", err)
 		return err
@@ -812,7 +829,7 @@ func (m *MdnsManager) SetMdnsProvider(provider api.MdnsProviderInterface) {
 		return
 	}
 
-	m.mdnsProvider = provider
+	m.setProvider(provider)
 }
 
 // SetProviderFactory injects a custom provider factory for testing purposes
@@ -1332,7 +1349,7 @@ func (m *MdnsManager) initializeAvahiProvider(ifaceIndexes []int32, autoReconnec
 		return fmt.Errorf("avahi provider failed to start (interfaces: %d, autoReconnect: %v)", len(ifaceIndexes), autoReconnect)
 	}
 
-	m.mdnsProvider = provider
+	m.setProvider(provider)
 	return nil
 }
 
@@ -1353,7 +1370,7 @@ func (m *MdnsManager) initializeZeroconfProvider(ifaces []net.Interface, autoRec
 		return fmt.Errorf("zeroconf provider failed to start (interfaces: %d, autoReconnect: %v)", len(ifaces), autoReconnect)
 	}
 
-	m.mdnsProvider = provider
+	m.setProvider(provider)
 	return nil
 }
 
